@@ -46,6 +46,8 @@ const LAB_COMPANY_TO_TEST_TYPE: Record<string, string> = {
   prevent: 'cancer_urine',
   genoplan: 'genetics',
   laif: 'ai_prediction',
+  // 2026-12-05: 人間ドック・健康診断 (医療機関の結果票)。検査会社ではなく検査の種類で名乗る。
+  health_checkup: 'health_checkup',
 };
 
 /** 顧客未割当 (`upload.ts:30` と同じ値)。**新規作成を明示したときだけ使う。** */

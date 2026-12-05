@@ -247,7 +247,7 @@ const dashUrl = `${linkPrefix}/dashboard${linkQuery}`;
         <ul class="mt-2 space-y-1 rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
           <li class="flex items-start gap-2"><span class="mt-0.5 shrink-0 text-slate-600" aria-hidden><AppIcon name="tip" size={20} /></span>明るい場所で撮影してください</li>
           <li class="flex items-start gap-2"><span class="mt-0.5 shrink-0 text-slate-600" aria-hidden><AppIcon name="report" size={20} /></span>用紙全体が枠に収まるようにかざします</li>
-          <li class="flex items-start gap-2"><span class="mt-0.5 shrink-0 text-slate-600" aria-hidden><AppIcon name="lock" size={20} /></span>画像はサーバに保存されません</li>
+          <li class="flex items-start gap-2"><span class="mt-0.5 shrink-0 text-slate-600" aria-hidden><AppIcon name="lock" size={20} /></span>撮影・選択した用紙の画像は検査結果の原本として保存され、ご本人の検査結果ページから見られます</li>
         </ul>
       </details>
     </section>
@@ -667,7 +667,7 @@ const dashUrl = `${linkPrefix}/dashboard${linkQuery}`;
   import type { AnalyzeResult, ScanState } from '../scripts/camera-scan';
   import { ScanVerificationController } from '../scripts/scan-verification';
   import { prepareScanUpload, uploadDataUrlToS3, UploadTooLargeError } from '../scripts/scan-upload';
-  import { ScanPageList, mergeResults } from '../scripts/scan-pages';
+  import { ScanPageList, mergeResults, type ScanPage } from '../scripts/scan-pages';
   import { getOrCreateDiagnosticId } from '../lib/diagnostic-id';
 
   function $<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -680,6 +680,13 @@ const dashUrl = `${linkPrefix}/dashboard${linkQuery}`;
   let lastSourceFileName: string | null = null;
   // 直近の回で読み取れた受診日 (§4.3-1「回ごとに検査日を画面へ出す」)
   let lastSavedExamDate: string | null = null;
+  /*
+   * 直近に送信したページ (原本の保存用・2026-12-05 発注者指示「案B」)。
+   * **ページそのものを控える** — 撮影した 1 枚の S3 への送り出しは待たずに進むので
+   * (`onShot`)、送信の時点ではキーがまだ無いことがある。保存する時点で
+   * `imageKey` を読めば、その間に上がり終えた分も拾える。
+   */
+  let lastSubmittedPages: readonly ScanPage[] = [];
 
   type Panel = 'ready' | 'active' | 'confirm' | 'review' | 'result' | 'error' | 'done' | 'sent';
   const panels: Partial<Record<Panel, HTMLElement>> = {
@@ -956,6 +963,8 @@ const dashUrl = `${linkPrefix}/dashboard${linkQuery}`;
     }
 
     const merged = mergeResults(results);
+    // 読めなかったページも利用者が出した紙なので、原本としては全部残す。
+    lastSubmittedPages = [...pages.all];
     pages.clear();
     await renderResult(merged);
     camera?.stop();
@@ -980,9 +989,12 @@ const dashUrl = `${linkPrefix}/dashboard${linkQuery}`;
     /**
      * 確認済みのスキャン結果をアプリの DB へ保存する。
      * これが入るまでスキャンは DB に何も残さず、検査結果ページに
-     * 「人間ドック / 健康診断」の中身を出せなかった (原本画像は保存しない方針)。
+     * 「人間ドック / 健康診断」の中身を出せなかった。
+     * 【2026-12-05】用紙の画像も原本として残す (`originalKeys` → `scan-originals.ts`)。
      * **失敗しても S3 書き出しは続ける** — 片方が落ちてもう片方まで止めない。
      */
+    // 原本を全部は残せなかった回の注記。S3 書き出しの結果の後ろに添える (上書きで消さない)。
+    let originalsNote = '';
     async function saveScanToDb(
       markdownClean: string,
     ): Promise<{ blocked: boolean; testDate: string | null; dateSource: string | null }> {
@@ -990,10 +1002,16 @@ const dashUrl = `${linkPrefix}/dashboard${linkQuery}`;
         const res = await fetch('/api/scan/save', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ markdownClean, pageCount: r.pageCount ?? 1 }),
+          body: JSON.stringify({
+            markdownClean,
+            pageCount: r.pageCount ?? 1,
+            // 紙の順。S3 へ上がらなかったページは null (サーバが「残せなかった」と数える)。
+            originalKeys: lastSubmittedPages.map((p) => p.imageKey ?? null),
+          }),
         });
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean; error?: string; message?: string; test_date?: string; date_source?: string;
+          originals?: { total: number; stored: number } | null;
         };
         /*
          * スペシャルアカウントの複数年取り込みで、受診日を読めなかった回は
@@ -1014,6 +1032,13 @@ const dashUrl = `${linkPrefix}/dashboard${linkQuery}`;
             data.message ?? `検査結果の保存に失敗しました (${data.error ?? res.status})`;
           return { blocked: false, testDate: null, dateSource: null };
         }
+        /*
+         * 原本を全部は残せなかった回は**黙らせない** (検査結果の保存は済んでいる)。
+         */
+        const o = data.originals;
+        originalsNote = o && o.stored < o.total
+          ? `（用紙の画像 ${o.total} 枚のうち ${o.total - o.stored} 枚は原本として保存できませんでした）`
+          : '';
         return { blocked: false, testDate: data.test_date ?? null, dateSource: data.date_source ?? null };
       } catch (err) {
         exportStatus.textContent = `検査結果の保存に失敗しました (${String(err)})`;
@@ -1077,6 +1102,7 @@ const dashUrl = `${linkPrefix}/dashboard${linkQuery}`;
       } catch (e) {
         exportStatus.textContent = ` 通信エラー: ${e instanceof Error ? e.message : String(e)}`;
       }
+      if (originalsNote) exportStatus.textContent = `${exportStatus.textContent ?? ''} ${originalsNote}`;
     }
 
     // 検証 UI: 表トリミング画像 + ブロック詳細 + 行修正モーダル

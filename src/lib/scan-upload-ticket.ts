@@ -142,11 +142,16 @@ export type FetchResult =
   | { ok: true; mime: string; base64: string; bytes: number }
   | { ok: false; status: number; error: string };
 
+export type FetchBytesResult =
+  | { ok: true; mime: string; body: Uint8Array }
+  | { ok: false; status: number; error: string };
+
 /**
- * `/api/scan` から呼ぶ。**キーの形を検証してから**読む。
- * サーバ → S3 の取得なので Vercel のボディ上限はかからない (上限は関数の入出力にだけ効く)。
+ * **キーの形を検証してから**中身をバイト列で読む。`fetchScanUpload` と
+ * スキャン原本の保存 (`scan-originals.ts`) が共有する唯一の読み出し口。
+ * 検証を 2 か所に書かない (片方だけ緩むとバケット内の他データを読める口になる)。
  */
-export async function fetchScanUpload(key: unknown): Promise<FetchResult> {
+export async function fetchScanUploadBytes(key: unknown): Promise<FetchBytesResult> {
   const cfg = getS3Config();
   if (!cfg) return { ok: false, status: 503, error: 's3_not_configured' };
   if (typeof key !== 'string' || !isScanUploadKey(key, cfg)) {
@@ -167,11 +172,21 @@ export async function fetchScanUpload(key: unknown): Promise<FetchResult> {
   }
   if (!res.Body) return { ok: false, status: 404, error: 'upload_not_found' };
 
-  const bytes = await res.Body.transformToByteArray();
+  const body = await res.Body.transformToByteArray();
+  return { ok: true, mime: res.ContentType || 'application/octet-stream', body };
+}
+
+/**
+ * `/api/scan` から呼ぶ。**キーの形を検証してから**読む。
+ * サーバ → S3 の取得なので Vercel のボディ上限はかからない (上限は関数の入出力にだけ効く)。
+ */
+export async function fetchScanUpload(key: unknown): Promise<FetchResult> {
+  const got = await fetchScanUploadBytes(key);
+  if (!got.ok) return got;
   return {
     ok: true,
-    mime: res.ContentType || 'application/octet-stream',
-    base64: Buffer.from(bytes).toString('base64'),
-    bytes: bytes.byteLength,
+    mime: got.mime,
+    base64: Buffer.from(got.body).toString('base64'),
+    bytes: got.body.byteLength,
   };
 }

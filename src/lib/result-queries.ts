@@ -13,6 +13,7 @@
 import { getServerSupabase } from './supabase';
 import { isApprovedRow } from './report-gate';
 import { getOriginalSignedUrl } from './originals-storage';
+import { SCAN_PAGE_FILE_KIND, INLINE_IMAGE_EXTS } from './scan-originals-kind';
 import type { TestArtifact, DiagnosisResult } from '../types/supabase';
 import { findSection, type ElithSection } from './elith-parser';
 import { demoArtifacts } from './demo-data';
@@ -63,6 +64,21 @@ export interface ResultData {
    * （CLAUDE.md「表示の原則（ミッション④）」）。
    */
   measurements: ResultMeasurement[];
+  /**
+   * **利用者がアプリでスキャンした用紙の原本**（2026-12-05〜・`raw_scan_page`）。
+   * 紙の順。検査機関の原本 (`samplePdfUrl`) とは出どころが違うので別に持つ。
+   * 署名 URL が作れなかったページは入れない (押しても開かないリンクを置かない)。
+   */
+  scanPages: ScanPageOriginal[];
+}
+
+/** スキャンした用紙 1 ページ。`kind` は表示の仕方 (画像をそのまま出せるか) を決める。 */
+export interface ScanPageOriginal {
+  url: string;
+  /** image=`<img>` で出せる / pdf=埋め込みで出せる / file=開くリンクだけ (HEIC 等)。 */
+  kind: 'image' | 'pdf' | 'file';
+  /** 1 始まりのページ番号。 */
+  page: number;
 }
 
 /** 画面に出す 1 行。`test_artifacts.measurements` の 1 要素を検証したもの。 */
@@ -291,6 +307,7 @@ export async function loadResult(
   });
 
   const original = await resolveOriginal(sb, artifact.id);
+  const scanPages = await resolveScanPages(sb, artifact.id);
   /*
    * ★ サンプル PDF は**デモ用アカウントにだけ**出す (2026-09-29)。
    *
@@ -326,7 +343,47 @@ export async function loadResult(
     isOriginal: original != null,
     siblings,
     measurements: toResultMeasurements((artifact as { measurements?: unknown }).measurements),
+    scanPages,
   };
+}
+
+/**
+ * スキャンした用紙の原本の署名 URL。保存キーの 3 桁の番号 (`scan-originals.ts`) で紙の順に並べる。
+ * **15 分**にしているのは、ページ下部の画像を遅延読み込みするため (既定の 5 分だと、
+ * ゆっくり読み進めた人の下のページが開かなくなる)。
+ */
+async function resolveScanPages(
+  sb: NonNullable<ReturnType<typeof getServerSupabase>>,
+  artifactId: string,
+): Promise<ScanPageOriginal[]> {
+  try {
+    const { data, error } = await (sb.schema('diagnosis') as any)
+      .from('test_artifact_files')
+      .select('storage_url')
+      .eq('test_artifact_id', artifactId)
+      .eq('file_kind', SCAN_PAGE_FILE_KIND);
+    if (error || !data || data.length === 0) return [];
+    const rows = (data as { storage_url: string }[])
+      .map((r) => r.storage_url)
+      .sort((a, b) => scanPageOrder(a) - scanPageOrder(b) || a.localeCompare(b));
+    const out: ScanPageOriginal[] = [];
+    for (const storageUrl of rows) {
+      const url = await getOriginalSignedUrl(storageUrl, 900);
+      if (!url) continue;
+      const ext = (/\.([a-z0-9]+)$/i.exec(storageUrl)?.[1] ?? '').toLowerCase();
+      const kind: ScanPageOriginal['kind'] = INLINE_IMAGE_EXTS.has(ext) ? 'image' : ext === 'pdf' ? 'pdf' : 'file';
+      out.push({ url, kind, page: out.length + 1 });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** 保存キー末尾の `{NNN}_{sha}.{ext}` から紙の順番を取る。読めなければ末尾へ。 */
+function scanPageOrder(storageUrl: string): number {
+  const m = /\/(\d{3})_[0-9a-f]{64}\.[a-z0-9]+$/i.exec(storageUrl);
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
 }
 
 /** 原本ファイルの種別ごとの表示名。 */
@@ -392,5 +449,6 @@ function demoResult(artifactId: string, viewerUid: string | null | undefined, mo
     isOriginal: false,
     siblings,
     measurements: toResultMeasurements((artifact as { measurements?: unknown }).measurements),
+    scanPages: [],
   };
 }

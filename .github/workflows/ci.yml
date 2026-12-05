@@ -107,6 +107,7 @@ jobs:
       # 既存 artifact への補完: 新規作成に戻ると重複が静かに増える
       - run: npm run verify:existing-artifact
       - run: npm run verify:originals-upload
+      - run: npm run verify:scan-originals
       # コードが書く値が DB の CHECK に載っているか (2026-09-27 の実障害の固定)。
       # source='admin_batch' が CHECK に無く insert が全件 23514 で失敗していたのに、
       # 応答の dashboard.reason にしか出ず**画面は成功に見えていた**。鍵もサーバも要らない。

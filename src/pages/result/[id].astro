@@ -181,6 +181,21 @@ const pdfSrcWithPage = data?.samplePdfUrl
           </details>
         )}
 
+        {/* スキャンした用紙の原本へのクイックアクセス (検査機関の原本が無い回だけ・下の節へ飛ぶ) */}
+        {!data.samplePdfUrl && data.scanPages.length > 0 && (
+          <div class="mt-3 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/70 px-3 py-2 text-xs">
+            <span class="flex items-center gap-1 text-slate-600">
+              <span><AppIcon name="report" size={20} /></span>
+              <span class="font-medium">スキャンした用紙（原本・{data.scanPages.length} 枚）</span>
+            </span>
+            <a
+              href="#scan-originals"
+              class="inline-flex items-center gap-1 rounded-full bg-brand-600 px-3 py-1 text-xs font-medium text-white hover:bg-brand-700"
+            >
+              原本を見る ↓
+            </a>
+          </div>
+        )}
         {/* 原本 PDF へのクイックアクセス (kensa_sample) */}
         {data.samplePdfUrl && (
           <div class="mt-3 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/70 px-3 py-2 text-xs">
@@ -232,9 +247,9 @@ const pdfSrcWithPage = data?.samplePdfUrl
 
       <main class="flex flex-1 flex-col gap-3 px-5 pb-8 pt-3">
         {/*
-          アプリ内スキャンで読み取った本文 (scan_md)。
-          **原本画像は保存していない** (発注者判断 2026-09-04: 元々ユーザーの手元に
-          あるもの) ので、人間ドック / 健康診断はここが中身になる。
+          アプリ内スキャンで読み取った本文 (scan_md)。人間ドック / 健康診断はここが中身になる。
+          用紙の画像そのものは下の「スキャンした用紙（原本）」に出す
+          (2026-12-05 に「原本画像は保存しない」から方針転換・発注者指示「案B」)。
           admin 取込の行は scan_md が null なので、この節ごと出ない。
         */}
         {data.artifact.scan_md && (
@@ -313,7 +328,7 @@ const pdfSrcWithPage = data?.samplePdfUrl
         )}
 
         {/* Elith JSON が無い + PDF も無い + 読み取り結果も無い + 数値も無い場合のみ「処理中」表示 */}
-        {data.sections.length === 0 && !data.samplePdfUrl && !data.artifact.scan_md && data.measurements.length === 0 && (
+        {data.sections.length === 0 && !data.samplePdfUrl && !data.artifact.scan_md && data.measurements.length === 0 && data.scanPages.length === 0 && (
           <section class="card text-center">
             <p class="text-sm text-slate-600">
               {data.artifact.source === 'user_upload'
@@ -363,6 +378,57 @@ const pdfSrcWithPage = data?.samplePdfUrl
                 ? 'この検査の原本です。'
                 : 'この検査の原本がまだ届いていないため、同じ検査種別のサンプルを表示しています。'}
             </p>
+          </section>
+        )}
+
+        {/*
+          **アプリでスキャンした用紙の原本** (2026-12-05〜・`raw_scan_page`)。
+          検査機関の原本 PDF (上) とは出どころが違う。紙の順に並べ、画像はそのまま、
+          PDF は埋め込み、ブラウザで表示できない形式 (HEIC 等) は開くリンクだけを出す。
+        */}
+        {data.scanPages.length > 0 && (
+          <section id="scan-originals" class="card scroll-mt-4">
+            <h2 class="flex items-center gap-2 text-base font-bold text-navy-800">
+              <AppIcon name="report" size={20} class="text-brand-700" />
+              スキャンした用紙（原本・{data.scanPages.length} 枚）
+            </h2>
+            <p class="mt-1 text-sm text-slate-600">
+              アップロード / 撮影したときの画像そのものです。押すと別のタブで大きく開きます。
+            </p>
+            <ol class="mt-3 flex flex-col gap-4">
+              {data.scanPages.map((p) => (
+                <li class="flex flex-col gap-2">
+                  <div class="flex items-center justify-between gap-2 text-sm text-slate-700">
+                    <span class="font-medium">{p.page} 枚目</span>
+                    <a href={p.url} target="_blank" rel="noopener" class="font-medium text-brand-700 hover:underline">別タブで開く ↗</a>
+                  </div>
+                  {p.kind === 'image' && (
+                    <a href={p.url} target="_blank" rel="noopener" class="block">
+                      <img
+                        src={p.url}
+                        alt={`スキャンした用紙 ${p.page} 枚目`}
+                        loading="lazy"
+                        class="w-full rounded-lg border border-slate-200 bg-white"
+                      />
+                    </a>
+                  )}
+                  {p.kind === 'pdf' && (
+                    <iframe
+                      src={p.url}
+                      title={`スキャンした用紙 ${p.page} 枚目 (PDF)`}
+                      class="w-full rounded-lg border border-slate-200"
+                      style="height: clamp(420px, 70vh, 800px);"
+                      loading="lazy"
+                    ></iframe>
+                  )}
+                  {p.kind === 'file' && (
+                    <p class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                      この形式はブラウザによっては画面に表示できません。「別タブで開く」からご覧ください。
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ol>
           </section>
         )}
 

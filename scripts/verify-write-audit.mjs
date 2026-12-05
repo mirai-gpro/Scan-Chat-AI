@@ -427,12 +427,18 @@ console.log('\n⑥ 実走 (scan/save)\n');
     [/^import \{ refreshConfig \} from '[^']+';$/m, 'const refreshConfig = async () => {};'],
     [/^import \{ viewModeFromRequest \} from '[^']+';$/m,
       "const viewModeFromRequest = (c, v) => ({ effectiveMode: globalThis.__mode2 });"],
+    // 原本の保存 (2026-12-05)。**デモでは 1 度も写さない**ことを下で数える。
+    [/^import \{[\s\S]*?\} from '[^']*scan-originals';$/m,
+      'const keepScanOriginals = async (_sb, i) => { globalThis.__keepCount = (globalThis.__keepCount ?? 0) + 1; '
+      + 'return { total: i.keys.length, stored: i.keys.length, already: 0, missing: 0, failed: 0, timedOut: 0, errors: [] }; };\n'
+      + 'const normalizeScanOriginalKeys = (k) => (Array.isArray(k) ? k : []);\n'
+      + "const describeScanOriginals = () => '';"],
   ]);
 
   const post = async () => {
     const res = await route.POST({
       request: new Request('https://x/api', {
-        method: 'POST', body: JSON.stringify({ markdownClean: '| a | b |' }),
+        method: 'POST', body: JSON.stringify({ markdownClean: '| a | b |', originalKeys: ['k1'] }),
       }),
       cookies: { get: () => undefined },
     });
@@ -440,10 +446,11 @@ console.log('\n⑥ 実走 (scan/save)\n');
   };
 
   globalThis.__uid2 = DEMO_UID; globalThis.__mode2 = 'demo';
-  saveCalls = 0; logCalls = 0;
+  saveCalls = 0; logCalls = 0; globalThis.__keepCount = 0;
   {
     const r = await post();
     eq('**デモ表示では `saveScanResult` を 1 度も呼ばない**', saveCalls, 0);
+    eq('  **原本も 1 度も写さない** (2026-12-05)', globalThis.__keepCount, 0);
     eq('  403 で返る', r.status, 403);
     eq('  `ok: true` を返さない (擬似成功を足さない)', r.body.ok, false);
     eq('  理由の符号', r.body.error, 'demo_mode_write_blocked');
@@ -455,11 +462,12 @@ console.log('\n⑥ 実走 (scan/save)\n');
     eq('  共有の利用ログも残さない', logCalls, 0);
   }
   globalThis.__uid2 = DEMO_UID; globalThis.__mode2 = 'real';
-  saveCalls = 0;
+  saveCalls = 0; globalThis.__keepCount = 0;
   {
     const r = await post();
     ok('デモ資格でも Real 表示なら保存する (Dual が実データを保存できる)',
       saveCalls === 1 && r.status === 200, `save=${saveCalls} status=${r.status}`);
+    eq('  保存した回は原本も写す', globalThis.__keepCount, 1);
   }
   globalThis.__uid2 = REAL_UID; globalThis.__mode2 = 'demo';
   saveCalls = 0;
