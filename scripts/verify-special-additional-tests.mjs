@@ -88,14 +88,14 @@ console.log('\nB. PDF\n');
   ok('B7-2 既定のページ範囲を狭めていない',
     !/\b10\s*,\s*35\b/.test(part), '現行テスト画面の 10〜35 ページ既定を本番機能へ持ち込まない (§13.1)');
 
-  // 8 20MB 超拒否
+  // 8 40MB 超拒否
   const big = await M.addOrig.createAdditionalOriginalTicket({
     uid: UID_A, testType: 'blood', testDate: '2025-08-04',
-    bytes: 20 * 1024 * 1024 + 1, sha256Base64: shaB64(PDF),
+    bytes: 40 * 1024 * 1024 + 1, sha256Base64: shaB64(PDF),
   });
-  eq('B8 20MB 超は署名しない', [big.ok, big.error], [false, 'too_large']);
-  ok('B8-2 上限は既存の定数のまま (20MB)',
-    /MAX_ORIGINAL_BYTES = 20 \* 1024 \* 1024/.test(read('src/lib/originals-upload-ticket.ts')));
+  eq('B8 40MB 超は署名しない', [big.ok, big.error], [false, 'too_large']);
+  ok('B8-2 上限は既存の定数のまま (40MB)',
+    /MAX_ORIGINAL_BYTES = 40 \* 1024 \* 1024/.test(read('src/lib/originals-upload-ticket.ts')));
   ok('B8-3 上限を再定義せず import している',
     /import \{[^}]*MAX_ORIGINAL_BYTES/s.test(read('src/lib/additional-originals.ts'))
     && !/MAX_ORIGINAL_BYTES\s*=/.test(code('src/lib/additional-originals.ts').replace(/export \{[^}]*\}/g, '')));

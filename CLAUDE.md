@@ -778,6 +778,10 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
   - 10 年保管・削除不可 (§6.1) は S3 の Versioning + Object Lock で担保。構築手順は
     `docs/operations/S3原本ストレージ_構築手順書.md`。
     **Compliance モードはルートでも削除不可 (AWS公式)。テスト中は GOVERNANCE にすること。**
+  - **原本 1 件の上限 = 40 MB (2026-12-05・発注者指示「上限を40MBに」)**。`originals-upload-ticket.ts` の
+    `MAX_ORIGINAL_BYTES` 1 か所 (`/admin/lab-results` と追加検査の両方が使う)。旧 20 MB では LAiF の
+    AI疾病発症予測 PDF (34.5 MB) を付けられなかった。ブラウザ → S3 直 PUT なので Vercel の 4.5 MB は当たらない。
+    トランスコスモス 10 名の口は自前の 25 MiB (`TRANSCOS_GENETICS_MAX_BYTES`) のまま。
   - `file_kind` に `raw_pdf` を追加。**redaction は未実装**なので未処理の原本は `raw_pdf` を書く。
     `raw_pdf_redacted` は PII 除去を実装した経路でのみ使う (実態と名前を一致させる)。
 - **Elith の AI 診断結果レポート (PDF) = パイプライン⑥・暫定実装 (2026-08-20)**。

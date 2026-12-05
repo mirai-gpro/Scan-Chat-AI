@@ -212,7 +212,7 @@ import { createHash } from 'node:crypto';
 export const ORIGINALS = new Map();   // key -> Uint8Array
 export const SIGNED = [];             // 署名を出したキー
 export function reset() { ORIGINALS.clear(); SIGNED.length = 0; }
-export const MAX_ORIGINAL_BYTES = 20 * 1024 * 1024;
+export const MAX_ORIGINAL_BYTES = 40 * 1024 * 1024;
 export const PRESIGN_EXPIRES_SEC = 900;
 export const ORIGINAL_COMPANIES = ['rieger', 'prevent', 'genoplan', 'laif'];
 const SHA256_B64_RE = /^[A-Za-z0-9+/]{43}=$/;

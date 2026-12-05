@@ -50,8 +50,13 @@ import { isAdditionalOriginalKey } from './additional-originals';
 export const ORIGINAL_COMPANIES = ['rieger', 'prevent', 'genoplan', 'laif'] as const;
 export type OriginalCompany = (typeof ORIGINAL_COMPANIES)[number];
 
-/** 原本 1 件の上限。既存 UI の名乗り (20 MB) に合わせる。直アップロードなので実際に通る。 */
-export const MAX_ORIGINAL_BYTES = 20 * 1024 * 1024;
+/**
+ * 原本 1 件の上限。直アップロードなので Vercel の 4.5 MB 制限には当たらず実際に通る。
+ * 【2026-12-05 に 20 MB → 40 MB・発注者指示】LAiF の AI疾病発症予測 PDF に 34.5 MB のものがあり、
+ * 20 MB では原本を付けられなかった。サーバの読み直し (`readUploadedOriginal`) は
+ * 実体を関数のメモリへ読むが、40 MB なら関数のメモリ・時間とも余裕がある。
+ */
+export const MAX_ORIGINAL_BYTES = 40 * 1024 * 1024;
 /** 署名の寿命。長くしても得が無い (押してすぐ上げる操作なので)。 */
 export const PRESIGN_EXPIRES_SEC = 900;
 

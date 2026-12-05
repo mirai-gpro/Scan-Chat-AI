@@ -114,9 +114,12 @@ console.log('\nB. 入力の検め\n');
   ok('B8 ちょうど 25MiB は通る', LIB.checkGeneticsInput({ ...base, sizeBytes: 25 * MB }).ok);
   eq('B9 25MiB 超は弾く', LIB.checkGeneticsInput({ ...base, sizeBytes: 25 * MB + 1 }).error, 'too_large');
   eq('B10 この口だけ 25MiB', LIB.TRANSCOS_GENETICS_MAX_BYTES, 25 * MB);
-  ok('B11 **汎用の 20MiB 上限を変えていない**',
-    /export const MAX_ORIGINAL_BYTES = 20 \* 1024 \* 1024;/.test(read('src/lib/originals-upload-ticket.ts')),
-    '通常の追加検査アップロードの仕様に触らない');
+  // 汎用の上限は 2026-12-05 に発注者指示で 20 → 40MiB へ上げた (LAiF 34.5MB の原本のため)。
+  // この口は自前の 25MiB を持つので、汎用を上げてもこの口の上限は動かない。
+  ok('B11 **この口の上限は自前の 25MiB のまま** (汎用 40MiB に引きずられない)',
+    /export const MAX_ORIGINAL_BYTES = 40 \* 1024 \* 1024;/.test(read('src/lib/originals-upload-ticket.ts'))
+    && /TRANSCOS_GENETICS_MAX_BYTES = 25 \* 1024 \* 1024;/.test(read('src/lib/transcosmos-test-data.ts')),
+    '汎用=40MiB / この口=25MiB');
 }
 
 /* ══════════════════════════════════════════════════════════════════════

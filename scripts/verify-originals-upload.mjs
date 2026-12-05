@@ -95,7 +95,7 @@ for (const [label, input, expect] of [
   ['弾く: サイズが文字列', { company: 'genoplan', fileName: 'a.pdf', bytes: '100', sha256Base64: SHA_B64 }, 'invalid_size'],
   ['弾く: checksum が無い (Object Lock が 400 にする)', { company: 'genoplan', fileName: 'a.pdf', bytes: 100 }, 'invalid_sha256'],
   ['弾く: checksum が base64 でない', { company: 'genoplan', fileName: 'a.pdf', bytes: 100, sha256Base64: 'zzz' }, 'invalid_sha256'],
-  ['弾く: 上限超え (20MB+1)', { company: 'genoplan', fileName: 'a.pdf', bytes: m.MAX_ORIGINAL_BYTES + 1, sha256Base64: SHA_B64 }, 'too_large'],
+  ['弾く: 上限超え (40MB+1)', { company: 'genoplan', fileName: 'a.pdf', bytes: m.MAX_ORIGINAL_BYTES + 1, sha256Base64: SHA_B64 }, 'too_large'],
 ]) {
   const r = await m.createOriginalUploadTicket(input);
   ok(r.ok === false && r.error === expect, label, r.error ?? '');
@@ -136,7 +136,7 @@ for (const [label, input, expect] of [
     ok(Object.keys(r.headers).sort().join(',') === signedSet, '返すヘッダ = 署名したヘッダ (完全一致)', signedSet);
   }
 }
-ok(m.MAX_ORIGINAL_BYTES === 20 * 1024 * 1024, '上限は 20 MB (UI の名乗りと一致)');
+ok(m.MAX_ORIGINAL_BYTES === 40 * 1024 * 1024, '上限は 40 MB (UI の名乗りと一致・2026-12-05 に 20→40)');
 
 // ── ⑤ 口に認可が付いているか ────────────────────────────────────
 // `upload.ts` は認可が無いまま残っているので、**新しい口で同じ穴を開けない**ことを固定する。

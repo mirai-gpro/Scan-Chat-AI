@@ -26,7 +26,7 @@
  * 【Genoplan だけ別扱いにする理由】
  * ══════════════════════════════════════════════════════════════════════
  * 実ファイルに 20MiB を少し超えるものがあり、汎用の原本アップロード
- * (`MAX_ORIGINAL_BYTES = 20MiB`) では `too_large` で止まる。**汎用の上限は変えない**
+ * (当時の `MAX_ORIGINAL_BYTES = 20MiB`) では `too_large` で止まった。**汎用の上限は変えない**
  * (通常の追加検査の仕様に触らない) 代わりに、**この口だけ 25MiB** とし、
  * 保存先も Object Lock 付きの原本バケットでなく **Supabase Storage `lab-results`**
  * にする。`getOriginalSignedUrl()` は相対キーなら `lab-results` の署名 URL を作るので、
@@ -65,7 +65,7 @@ export const TRANSCOS_SLOT_IDS: readonly string[] = Object.freeze(Object.keys(TR
 /** Genoplan 原本の保存先バケット。**S3 ではない** (§12)。 */
 export const TRANSCOS_GENETICS_BUCKET = 'lab-results';
 
-/** この口だけの上限 25MiB。**汎用の `MAX_ORIGINAL_BYTES` (20MiB) は変えない** (§11)。 */
+/** この口だけの上限 25MiB。汎用の `MAX_ORIGINAL_BYTES` とは別に持つ (§11。汎用は 2026-12-05 に 20→40MiB)。 */
 export const TRANSCOS_GENETICS_MAX_BYTES = 25 * 1024 * 1024;
 
 /** artifact の出所。普段の admin バッチと区別が付くようにする。 */
