@@ -56,6 +56,7 @@
     "verify:existing-artifact": "node scripts/verify-existing-artifact-persist.mjs",
     "verify:originals-upload": "node scripts/verify-originals-upload.mjs",
     "verify:scan-originals": "node scripts/verify-scan-originals.mjs",
+    "verify:row-exclusion": "node scripts/verify-row-exclusion.mjs",
     "verify:interview-import": "node scripts/verify-interview-import.mjs",
     "verify:originals-put": "node scripts/verify-originals-put.mjs",
     "verify:scan-upload-key": "esbuild scripts/verify-scan-upload-key.ts --bundle --platform=node --format=esm --log-level=error --outfile=node_modules/.cache/verify-scan-upload-key.mjs && node node_modules/.cache/verify-scan-upload-key.mjs",

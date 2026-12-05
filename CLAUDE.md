@@ -2239,6 +2239,17 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
     **K-7 だけ仕様書 §44 K の表と落ちる検査が違う** — 表は「25 (既存 register の 409)」だが、
     `register.ts` は判定をそのまま転送していないので 25 は通る。実際に落ちるのは
     **E28 (共通ライブラリが API のエラー名と HTTP ステータスを持たない)**。
+  - **【読み取り結果から行を外す 2026-12-05・発注者指示】** `/admin/special-additional-tests` の
+    読み取り結果に「除外」列。所見欄の**前回の所見が今回として読まれる**誤り (実例: 上腹部超音波の
+    「胆のうポリープ単発 / 2mm」は前回欄にしか無いのに 2 回読み直して 2 回とも今回として出た) を
+    人が外す口。**外すだけ** (値の書き換え・行の追加は作らない)。`finalize` が `exclude`
+    (`page`/`name`/`value`) を受け、`src/lib/additional-row-exclusion.ts` が
+    **`measurements` と Markdown の両方から外す** — Elith への検診納品は保存した `scan_md` から
+    `measurementsFromMarkdown()` で組み直すので、`measurements` だけ外すと**画面からは消えるのに
+    Elith へは渡る**。外した後に本物のパーサで組み直して消えたことを確かめ、特定できなければ
+    **何も書かずに 400 `exclusion_not_found`** (DB 保存・原本の読み出しより前)。
+    検証 `npm run verify:row-exclusion` 23 件 (CI の A 層)・wellfort `verify:additional-tests-exclude`
+    14 件 (実ブラウザ)・退行注入 6 種。
   - **発注者の操作が 2 つ必要**: ① migration `20260930000060_elith_delivery_items.sql` の適用
     ② 本番での通し確認 (この環境には鍵も S3 も無いので、**Gemini 解析・S3 署名 PUT・
     本番納品の実挙動は未確認**。検証はすべて決定論部とスタブでの実行)。
