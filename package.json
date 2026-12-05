@@ -56,6 +56,7 @@
     "verify:existing-artifact": "node scripts/verify-existing-artifact-persist.mjs",
     "verify:originals-upload": "node scripts/verify-originals-upload.mjs",
     "verify:scan-originals": "node scripts/verify-scan-originals.mjs",
+    "verify:app-user-placeholder": "node scripts/verify-app-user-placeholder.mjs",
     "verify:row-exclusion": "node scripts/verify-row-exclusion.mjs",
     "verify:interview-import": "node scripts/verify-interview-import.mjs",
     "verify:originals-put": "node scripts/verify-originals-put.mjs",

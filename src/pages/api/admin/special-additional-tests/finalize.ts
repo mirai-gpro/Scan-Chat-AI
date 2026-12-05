@@ -33,6 +33,7 @@
 import type { APIRoute } from 'astro';
 import { isAdminAuthorized } from '../../../../lib/api-auth';
 import { parseExclusions, applyRowExclusions } from '../../../../lib/additional-row-exclusion';
+import { ensureAppUserRow } from '../../../../lib/app-user-placeholder';
 import { refreshConfig, cfgBool } from '../../../../lib/app-config';
 import {
   sanitizeMeasurementsForDelivery, canonicalizeEnabled, obsDedupEnabled,
@@ -297,6 +298,16 @@ export const POST: APIRoute = async ({ request }) => {
       note: 'DB は 1 行も変えていません。原本の差し替えは管理者が明示的に行ってください。',
     }, 409);
   }
+
+  // ── 3.9: 本人のサインイン前でも書けるよう `app_users` の行を用意する（2026-12-05）──
+  // `test_artifacts` は `app_users` への外部キーを持つ。スペシャルアカウントは登録時に ID が
+  // 発行されるが行は本人のサインインまで無いので、ここで作らないと FK 違反で必ず落ちる。
+  // 入れるのは ID 1 列だけ・既存行は上書きしない（`app-user-placeholder.ts`）。
+  // 送り先がスペシャルアカウントであることは冒頭の `checkAdditionalTarget` で確かめ済み。
+  const sbForUser = getServerSupabase();
+  if (!sbForUser) return json({ ok: false, error: 'supabase_not_configured' }, 503);
+  const appUser = await ensureAppUserRow(sbForUser, uid);
+  if (!appUser.ok) return json({ ok: false, error: 'app_user_failed', detail: appUser.detail }, 500);
 
   // ── 4〜5: artifact と測定値。**2 件以上あれば止める**（§18）─────────────
   const markdownClean = markdowns.join('\n\n');

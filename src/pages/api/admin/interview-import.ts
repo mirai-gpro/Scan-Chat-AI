@@ -37,6 +37,7 @@ import { buildElithInterviewBundle } from '../../../lib/interview-export';
 import { recordInterviewCompletion } from '../../../lib/interview-completion';
 import { getS3Config, isS3Configured, putFiles } from '../../../lib/s3';
 import { checkImportAnswers, isPastOrTodayDate } from '../../../lib/interview-admin-import';
+import { ensureAppUserRow } from '../../../lib/app-user-placeholder';
 
 export const prerender = false;
 
@@ -140,6 +141,17 @@ export const POST: APIRoute = async ({ request }) => {
   if (body.dryRun === true) return json({ ok: true, dryRun: true, ...summary });
 
   if (!isS3Configured() || !cfg) return json({ ok: false, error: 's3_not_configured' }, 503);
+
+  // 本人のサインイン前のスペシャルアカウントは `app_users` の行がまだ無く、完了記録
+  // (`interview_completions`) と Elith 納品の履歴が外部キー違反で書けない。ID 1 列だけの
+  // 行を用意する (既存行は上書きしない・`app-user-placeholder.ts`)。
+  // **スペシャルアカウントのときだけ**作る — 任意の ID に行を作れる口にしない。
+  if (isSpecialAccount(uid)) {
+    const sb = getServerSupabase();
+    if (!sb) return json({ ok: false, error: 'supabase_not_configured' }, 503);
+    const appUser = await ensureAppUserRow(sb, uid);
+    if (!appUser.ok) return json({ ok: false, error: 'app_user_failed', detail: appUser.detail }, 500);
+  }
 
   try {
     await putFiles(bundle.files);
