@@ -87,7 +87,10 @@
     "verify:external-id-capture": "node scripts/verify-external-id-capture.mjs",
     "dump:external-id-prompt": "node scripts/dump-external-id-prompt.mjs",
     "verify:special-email-replace": "node scripts/verify-special-email-replace.mjs",
-    "verify:trend-items": "node scripts/verify-trend-items.mjs"
+    "verify:trend-items": "node scripts/verify-trend-items.mjs",
+    "report-v2:render": "esbuild scripts/report-v2/render.ts --bundle --platform=node --format=esm --log-level=error --packages=external --outfile=node_modules/.cache/report-v2-render.mjs && node node_modules/.cache/report-v2-render.mjs",
+    "report-v2:synthetic": "esbuild scripts/report-v2/make-synthetic.ts --bundle --platform=node --format=esm --log-level=error --packages=external --outfile=node_modules/.cache/report-v2-synthetic.mjs && node node_modules/.cache/report-v2-synthetic.mjs",
+    "verify:report-v2": "esbuild scripts/report-v2/verify.ts --bundle --platform=node --format=esm --log-level=error --packages=external --outfile=node_modules/.cache/verify-report-v2.mjs && node node_modules/.cache/verify-report-v2.mjs"
   },
   "dependencies": {
     "@astrojs/check": "^0.9.9",
