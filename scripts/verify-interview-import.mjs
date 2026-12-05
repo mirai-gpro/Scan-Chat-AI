@@ -14,11 +14,14 @@
  *    - 本人経路 `/api/interview/export` に手を入れていない (管理者の口を足しただけ)
  */
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+mkdirSync('node_modules/.cache', { recursive: true });
 
 const out = 'node_modules/.cache/verify-interview-import.mjs';
+writeFileSync('node_modules/.cache/interview-import-entry.ts',
+  `export * from '../../src/lib/interview-admin-import';\nexport { formatAnswerLabel, QUESTIONS } from '../../src/scripts/chat/interview-script';\n`);
 execSync(
-  `npx esbuild src/lib/interview-admin-import.ts --bundle --packages=external --platform=node --format=esm --log-level=error "--define:import.meta.env={}" --outfile=${out}`,
+  `npx esbuild node_modules/.cache/interview-import-entry.ts --bundle --packages=external --platform=node --format=esm --log-level=error "--define:import.meta.env={}" --outfile=${out}`,
   { stdio: 'inherit' },
 );
 const m = await import(`../${out}`);
@@ -81,7 +84,11 @@ console.log('\n① 回答の検査');
 }
 {
   const r = m.checkImportAnswers({ ...PAPER, 'SL-STRESS': 7 });
-  ok(r.ok && r.answers['SL-STRESS'] === '7 / 10', 'スライダーは数値で渡しても engine と同じ "7 / 10" に揃う');
+  ok(r.ok && r.answers['SL-STRESS'] === 7, 'スライダーは engine と同じ数値で持つ (数値で渡したとき)');
+  const rs = m.checkImportAnswers(PAPER);
+  ok(rs.answers['SL-STRESS'] === 7, '"7 / 10" で渡しても数値 7 にする (文字列で持つと表示が「7 / 10 / 10」になる)');
+  const label = m.formatAnswerLabel(m.QUESTIONS['SL-STRESS'], rs.answers['SL-STRESS']);
+  ok(label === '7 / 10', '表示ラベルは engine と同じ「7 / 10」', label);
   const r2 = m.checkImportAnswers({ ...PAPER, 'SL-STRESS': '11' });
   ok(!r2.ok, 'スライダーの範囲外は止める');
 }
