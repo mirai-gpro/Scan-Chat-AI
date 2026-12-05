@@ -3,10 +3,16 @@
  *
  *   npm run report-v2:render -- --snapshot <dir|zip> --uid <uuid> --out <dir> [--mode reproduce|normal]
  *     [--generation 2026_11_29] [--pin HealthCheckupData=2025_12_25 ...] [--name "表示名"] [--synthetic]
+ *     (--stub-llm [mode] | --gemini-model <model>)
  *
  * - **出力先はリポジトリの外に限る** (実患者の紙面・台帳を誤ってコミットしないため)。
- * - 文章は固定文 (外部送信なし)。LLM 試験は verify 側で合成データだけに行う。
- * - 出力: report.html / report.pdf / inventory.json (生データなし) / manifest.json / flags.json / summary.json
+ * - **文章は LLM だけが書く。固定文では組まない。** LLM を指定しない・失敗した回は紙面を出さず、
+ *   generation.json に状態と理由を残す (`generation_failed`)。
+ *   - `--stub-llm` … 試験用スタブ (紙面に「検証用スタブ原稿」の帯が出る)
+ *   - `--gemini-model` … 実 LLM。キーは環境変数 `GEMINI_API_KEY` (Vercel のサーバ側でだけ持つ。
+ *     ローカル端末には置かない方針なので、通常この CLI からは使えない)。
+ *     **実患者データは送らない** (`--synthetic` 以外は llm.ts/generate.ts が拒否する)。
+ * - 出力: report.html / report.pdf / manuscript.json / generation.json / inventory.json / manifest.json / flags.json / summary.json
  */
 import { mkdirSync, writeFileSync, readFileSync, existsSync, mkdtempSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
@@ -14,6 +20,8 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { DirSource } from '../../src/lib/report-v2/dir-source';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
+import { geminiTransport, type LlmTransport } from '../../src/lib/report-v2/llm';
+import { stubTransport, type StubMode } from './stub-llm';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 
 const REPO = resolve(process.cwd());
@@ -38,18 +46,34 @@ async function main() {
   const photosDir = get('photos');
   const photo = (n: string) => (photosDir && existsSync(join(photosDir, n)) ? `data:image/jpeg;base64,${readFileSync(join(photosDir, n)).toString('base64')}` : undefined);
 
+  let llm: LlmTransport | null = null;
+  const si = args.indexOf('--stub-llm');
+  if (si >= 0) llm = stubTransport((args[si + 1] && !args[si + 1].startsWith('--') ? args[si + 1] : 'ok') as StubMode);
+  else if (get('gemini-model')) {
+    const key = process.env.GEMINI_API_KEY;
+    if (!key) throw new Error('GEMINI_API_KEY がありません (キーは Vercel のサーバ側でだけ持つ方針)');
+    llm = await geminiTransport(key, get('gemini-model')!);
+  }
+
   const t0 = Date.now();
   const r = await runReportV2(new DirSource(root), {
     uid, mode: (get('mode') as 'reproduce' | 'normal') ?? 'normal', generation: get('generation'), pins,
-    displayName: get('name') ?? '（お名前）', synthetic: args.includes('--synthetic'), text: 'template',
+    displayName: get('name') ?? '（お名前）', synthetic: args.includes('--synthetic'), llm,
     assets: { wellfortLogo: logo('wellfort_logo.png'), welltectLogo: logo('welltect_logo.png'),
       photos: { diet: photo('diet.jpg'), exercise: photo('exercise.jpg'), sleep: photo('sleep.jpg'), alcohol: photo('alcohol.jpg'), checkup: photo('checkup.jpg'), food: photo('food.jpg') } },
   });
   mkdirSync(outAbs, { recursive: true, mode: 0o700 });
+  writeFileSync(join(outAbs, 'generation.json'), JSON.stringify(r.generation, null, 2), { mode: 0o600 });
+  if (!r.html || !r.document) {
+    console.error(JSON.stringify({ status: r.generation.status, error: r.generation.error ?? null }, null, 2));
+    console.error('紙面は作りませんでした (固定文で代わりに組むことはしません)。');
+    process.exit(2);
+  }
+  writeFileSync(join(outAbs, 'manuscript.json'), JSON.stringify(r.document.manuscript, null, 2), { mode: 0o600 });
   writeFileSync(join(outAbs, 'report.html'), r.html, { mode: 0o600 });
   writeFileSync(join(outAbs, 'inventory.json'), JSON.stringify(r.bundle.inventory, null, 2), { mode: 0o600 });
   writeFileSync(join(outAbs, 'manifest.json'), JSON.stringify(r.bundle.manifest, null, 2), { mode: 0o600 });
-  writeFileSync(join(outAbs, 'flags.json'), JSON.stringify({ flags: r.document.audit.reviewFlags, dropped: r.document.audit.droppedTexts }, null, 2), { mode: 0o600 });
+  writeFileSync(join(outAbs, 'flags.json'), JSON.stringify({ flags: r.document.audit.reviewFlags, unresolved: r.generation.unresolved }, null, 2), { mode: 0o600 });
 
   const { chromium } = await import('playwright');
   const t1 = Date.now();
@@ -65,8 +89,9 @@ async function main() {
     source: r.bundle.inventory.length, generation: r.bundle.selectedGeneration, mode: r.bundle.mode,
     roles: r.bundle.manifest.reduce<Record<string, number>>((a, m) => ((a[m.selectedRole] = (a[m.selectedRole] ?? 0) + 1), a), {}),
     facts: r.bundle.facts.length, trends: r.bundle.trends.length, references: r.bundle.references.length,
-    flags: r.document.audit.reviewFlags.map((f) => f.code), dropped: r.document.audit.droppedTexts.length,
-    generator: r.document.text.generator, pdfPages: pages, timings: { ...r.timings, pdf_ms: pdfMs, total_ms: Date.now() - t0 },
+    flags: r.document.audit.reviewFlags.map((f) => f.code),
+    generation: { status: r.generation.status, model: r.generation.model, promptVersion: r.generation.promptVersion,
+      rounds: r.generation.rounds.map((x) => `${x.kind}:${x.ok ? 'ok' : x.error ?? x.issues.length}`), unresolved: r.generation.unresolved.length }, pdfPages: pages, timings: { ...r.timings, pdf_ms: pdfMs, total_ms: Date.now() - t0 },
   };
   writeFileSync(join(outAbs, 'summary.json'), JSON.stringify(summary, null, 2), { mode: 0o600 });
   console.log(JSON.stringify(summary, null, 2));

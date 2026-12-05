@@ -85,12 +85,22 @@ export interface Fact {
   attrs?: Record<string, string | number | null>;
 }
 
+/**
+ * 顧客に見せる文章 1 つ。**本文 (`text`) は LLM だけが書く。プログラムは 1 文字も書き換えない。**
+ * それ以外の欄 (根拠・生成履歴) はプログラムが付ける監査情報で、紙面には出さない。
+ */
 export interface EvidenceText {
   text: string;
+  /** 根拠: `Fact.factId` か Elith 原文の章 (`el:<key>`)。1 つ以上必須。 */
   evidenceIds: string[];
-  origin: 'verbatim_elith' | 'llm_rephrase' | 'approved_template';
-  medicalReviewRequired: boolean;
-  reviewReason?: string;
+  origin: 'llm';
+  model: string;
+  promptVersion: string;
+  generatedAt: string;
+  /** 何回目の生成/再編集で書かれたか (0 = 初回)。 */
+  round: number;
+  /** LLM の文章は全文が医学的確認の対象 (`medical_reviewer` の承認待ち)。 */
+  medicalReviewRequired: true;
 }
 
 export interface Reference { title: string; url: string | null }
@@ -128,34 +138,53 @@ export interface EvidenceBundle {
   synthetic: boolean;
 }
 
-export interface ActionItem {
-  id: string;
-  title: EvidenceText;
-  rationale: EvidenceText;
-  trackingLabel: string;
-  theme: 'diet' | 'exercise' | 'sleep' | 'alcohol' | 'checkup';
+/** LLM 原稿 (第 1 段の出力・再編集後)。**表示する文章はすべてここから来る。** */
+export interface Manuscript {
+  actions: { theme: 'diet' | 'exercise' | 'sleep' | 'alcohol' | 'checkup'; title: EvidenceText; description: EvidenceText; tracking: EvidenceText }[];
+  summary: { lead: EvidenceText; strengths: EvidenceText[]; improvements: EvidenceText[]; priority: EvidenceText };
+  diet: {
+    lead: EvidenceText; focus: EvidenceText[]; good: EvidenceText[];
+    staple: EvidenceText; main: EvidenceText; side: EvidenceText;
+    weekly: EvidenceText[];
+    foodChoices: { category: EvidenceText; text: EvidenceText }[];
+    menus: { category: EvidenceText; name: EvidenceText; description: EvidenceText }[];
+    fourWeek: EvidenceText[];
+    convenience: EvidenceText[];
+  };
+  findings: { area: EvidenceText; factIds: string[]; explanation: EvidenceText; nextAction: EvidenceText }[];
+  aiPrediction: { commentary: EvidenceText } | null;
+  genetic: { commentary: EvidenceText } | null;
+  trends: { commentary: EvidenceText[] };
+  exercise: { lead: EvidenceText; good: EvidenceText[]; improve: EvidenceText[]; activities: { group: EvidenceText; name: EvidenceText; description: EvidenceText }[] };
+  sleep: { lead: EvidenceText; keep: EvidenceText[]; improve: EvidenceText[] };
+  alcoholSmoking: { commentary: EvidenceText; actions: EvidenceText[] };
+  healthManagement: { records: EvidenceText[]; nutrition: EvidenceText[]; bring: EvidenceText[] };
+  checkSheets: { diet: EvidenceText[]; exercise: EvidenceText[]; lifestyle: EvidenceText[] };
+  review: { reflection: EvidenceText[]; nextChecks: EvidenceText[]; dateNotes: EvidenceText[] };
 }
 
-export interface FindingCard {
-  area: string;
-  factIds: string[];
-  nextAction: EvidenceText;
+/** 検証・監査で見つかった問題。**文章は直さず、この一覧を LLM へ返す。** */
+export interface ManuscriptIssue {
+  path: string;
+  code: string;
+  message: string;
+  source: 'program' | 'llm_audit';
 }
 
-/** 文章生成の結果 (LLM でも固定文でも同じ形)。 */
-export interface TextPlan {
-  strengths: EvidenceText[];
-  needsAttention: EvidenceText[];
-  priorityAction: EvidenceText | null;
-  actions: ActionItem[];
-  findings: FindingCard[];
-  dietFocus: EvidenceText[];
-  dietGood: EvidenceText[];
-  exerciseGood: EvidenceText[];
-  exerciseImprove: EvidenceText[];
-  sleepKeep: EvidenceText[];
-  sleepImprove: EvidenceText[];
-  generator: string;
+export type GenerationStatus =
+  | 'complete_pending_approval' // 検証・監査とも未解決なし。管理者・医学的確認待ち
+  | 'needs_review'              // 原稿はあるが未解決の問題が残る。公開不可
+  | 'generation_failed';        // 原稿が作れなかった (LLM 不応答・不許可・構造不足)。紙面なし
+
+export interface GenerationTrace {
+  status: GenerationStatus;
+  model: string | null;
+  promptVersion: string;
+  rounds: { round: number; kind: 'generate' | 'revise' | 'audit'; ok: boolean; issues: ManuscriptIssue[]; error?: string; ms: number }[];
+  unresolved: ManuscriptIssue[];
+  /** LLM に渡した入力の内訳 (原文を無言で切り捨てていないことの証跡)。 */
+  inputCoverage: { facts: number; elithSections: { key: string; chars: number }[]; references: number };
+  error?: string;
 }
 
 export interface ReportV2Document {
@@ -171,7 +200,8 @@ export interface ReportV2Document {
     checkupDate: string | null;
   };
   facts: Fact[];
-  text: TextPlan;
+  manuscript: Manuscript;
+  generation: GenerationTrace;
   aiPredictions: { name: string; fiveYearFactId: string | null; tenYearFactId: string; relativeRiskFactId: string | null }[];
   aiPredictionDate: string | null;
   geneticRisks: { name: string; ratioFactId: string; category: string | null; incidence: string | null }[];
@@ -180,7 +210,7 @@ export interface ReportV2Document {
   lifestyle: { factId: string; question: string; answer: string }[];
   lifestyleDate: string | null;
   references: Reference[];
-  audit: { reviewFlags: ReviewFlag[]; droppedTexts: { text: string; reason: string }[] };
+  audit: { reviewFlags: ReviewFlag[] };
   /** 承認前は true (フッタに「試作版・医学的内容確認前」)。 */
   draft: boolean;
 }

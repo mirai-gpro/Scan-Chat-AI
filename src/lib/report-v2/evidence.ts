@@ -38,6 +38,10 @@ class FactStore {
   }
 }
 
+
+/** ウェルネス年齢の事実の項目名 (事実の識別に使う)。 */
+export const HEALTH_AGE_NAMES = { wellness: 'ウェルネス年齢', actual: '実年齢' } as const;
+
 function base(file: LoadedFile, gen: string | null) {
   return { sourceSide: file.entry.side, sourceKey: file.entry.relativeKey, sha256: file.entry.sha256, sourceGeneration: gen };
 }
@@ -145,8 +149,8 @@ export function buildEvidenceBundle(inv: Inventory, sel: Selection, opt: BundleO
     const common = { domain: 'health_age' as const, testDate: td, dateOrigin: 'internal_test_date' as const, ...base(f, null) };
     const wa = num(ha.health_age);
     const aa = num(ha.actual_age);
-    if (wa !== null) store.add({ ...common, name: 'ウェルネス年齢', value: wa, unit: '歳' }, 'ha');
-    if (aa !== null) store.add({ ...common, name: '実年齢', value: aa, unit: '歳' }, 'ha');
+    if (wa !== null) store.add({ ...common, name: HEALTH_AGE_NAMES.wellness, value: wa, unit: '歳' }, 'ha');
+    if (aa !== null) store.add({ ...common, name: HEALTH_AGE_NAMES.actual, value: aa, unit: '歳' }, 'ha');
     if (wa !== null && elithHealthAge !== null && Math.abs(wa - elithHealthAge) > 0.05) {
       flags.push({ code: 'wellness_age_mismatch', message: `ウェルネス年齢が納品 (${wa}) と受領 (${elithHealthAge}) で一致しません`, scope: 'cover' });
     }

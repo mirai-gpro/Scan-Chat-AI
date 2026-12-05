@@ -1,129 +1,115 @@
 /**
- * LLM による文章案 (Structured Output)。**文章だけ。数値・病名・URL は使わない。**
+ * LLM への入力・指示・送受信。**顧客向けの文章はすべて LLM が書く** (発注者指示 2026-12-05)。
  *
- * - 入力は Evidence Bundle から抜いた最小限 (fact_id・項目名・値・基準値・問診回答)。
- *   氏名・UID・ファイルパスは送らない。
- * - **実患者データの外部送信は未承認** (2026-12-05 時点)。`bundle.synthetic` が false のときは
- *   `allowRealPatientData` を明示しない限り呼ばずに例外にする。
- * - 応答は JSON Schema で縛り、さらに `validate.ts` で根拠・数値・禁止表現を検査する。
- * - 送受信の実体は `LlmTransport` で差し替える (試験はスタブ、本番は `geminiTransport`)。
+ * - 入力は**間引かない**: 全事実 (検査値・正常値・ウェルネス年齢・AI 予測・遺伝子・問診・過去分)、
+ *   Elith 原文の全章 (`el:<key>`)・参考資料名・推移。氏名・UID・ファイルパス・SHA は送らない。
+ *   入力が上限を超えたら**黙って切り詰めず**失敗にする (`input_exceeds_limit`。分割は未実装)。
+ * - **実患者データの外部送信は未承認** (2026-12-05 時点)。`bundle.synthetic` が false なら
+ *   `allowRealPatientData` を明示しない限り送らない (`generate.ts` が `generation_failed` にする)。
+ * - 送受信の実体は `LlmTransport` で差し替える (本番 = `geminiTransport`、試験 = scripts/ のスタブ)。
+ *   **src にはスタブを置かない**。
  */
-import { outOfRange } from './compose';
-import type { ActionItem, EvidenceBundle, EvidenceText, FindingCard, TextPlan } from './types';
+import { currentLabFacts, outOfRange } from './compose';
+import type { EvidenceBundle } from './types';
+
+export const PROMPT_VERSION = 'report-v2-manuscript/1.0';
+/** 入力の上限 (文字数)。超えたら切り詰めずに失敗させる。 */
+export const MAX_INPUT_CHARS = 600_000;
+
+export type LlmTask = 'generate' | 'revise' | 'audit';
 
 export interface LlmTransport {
   readonly model: string;
+  /** `user` は JSON 文字列で、先頭のキー `task` で用途が分かる。 */
   generate(system: string, user: string, schema: unknown): Promise<string>;
 }
 
-const TEXT = {
-  type: 'object',
-  properties: {
-    text: { type: 'string' },
-    evidence_ids: { type: 'array', items: { type: 'string' } },
-    medical_review_required: { type: 'boolean' },
-  },
-  required: ['text', 'evidence_ids', 'medical_review_required'],
-};
-const TEXTS = { type: 'array', items: TEXT };
+export class LlmNotAllowedError extends Error {}
 
-export const PLAN_SCHEMA = {
+/** LLM へ渡す入力 (全件)。 */
+export function buildLlmInput(b: EvidenceBundle) {
+  const current = new Set(currentLabFacts(b).map((f) => f.factId));
+  return {
+    facts: b.facts.map((f) => ({
+      fact_id: f.factId,
+      domain: f.domain,
+      item: f.name,
+      value: f.value,
+      unit: f.unit ?? null,
+      ref_low: f.refLow ?? null,
+      ref_high: f.refHigh ?? null,
+      flag: f.flag ?? null,
+      range_vs_reference: f.domain === 'lab' ? outOfRange(f) : null,
+      is_current_checkup: current.has(f.factId),
+      test_date: f.testDate,
+      date_origin: f.dateOrigin,
+      attrs: f.attrs ?? null,
+    })),
+    elith_sections: b.elithSections.map((s) => ({ evidence_id: `el:${s.key}`, section_name: s.sectionName, text: s.text })),
+    elith_wellness_age: b.elithHealthAge,
+    references: b.references.map((r) => r.title),
+    trends: b.trends.map((t) => ({ item: t.name, unit: t.unit, kind: t.kind, points: t.points.map((x) => ({ date: x.date, value: x.value, fact_id: x.factId })) })),
+    held_items: b.flags.filter((f) => /duplicate_conflict/.test(f.code)).map((f) => f.scope),
+  };
+}
+
+export function inputCoverage(b: EvidenceBundle) {
+  return {
+    facts: b.facts.length,
+    elithSections: b.elithSections.map((s) => ({ key: s.key, chars: s.text.length })),
+    references: b.references.length,
+  };
+}
+
+const RULES = [
+  '【根拠】すべての文に evidence_ids を付ける。値は facts の fact_id か、Elith 原文の evidence_id (el:…) だけ。',
+  '【数値】文に書く数値・日付は、その文の evidence_ids が指す根拠に在るものだけ。新しい数値・目標値・カロリー・回数を作らない。',
+  '【範囲】range_vs_reference が high/low の検査値を「基準内」「問題なし」と書かない。in を「基準外」と書かない。',
+  '【禁止】診断の断定、治癒や効果の約束、受診時期の指定、薬や治療の指示、恐怖をあおる言い方、叱責・恥を与える言い方をしない。',
+  '【範囲外の値】is_current_checkup が true で range_vs_reference が high/low の検査値は、すべて findings のどれかの factIds に入れる。',
+  '【材料】AI疾病予測 (domain=ai_prediction)・遺伝子 (genetic) の事実がある場合だけ、その解説を書く。無い場合は null。held_items は掲載保留の項目なので触れない。',
+  '【日付】健診・AI予測・遺伝子・問診は検査日・回答日が違う。日付を書くときは、その事実の test_date を使い、混同しない。',
+  '【形式】マークアップ・URL・箇条書き記号を文に入れない。1 文 240 字以内。一般の読者が短時間で理解でき、具体的に行動できる日本語にする。',
+  '【範囲】良好な点も評価する。食事・運動・睡眠・飲酒の提案は、問診の回答と検査値に結び付けて具体的に書く。',
+].join('\n');
+
+export const SYSTEM_GENERATE = [
+  'あなたは健康報告書の執筆者です。与えられた検査結果・Elith の解析文・問診をもとに、一般の読者向けの報告書原稿を書きます。',
+  '原稿の文章はすべてあなたが書きます。プログラムは文章を一切補いません。指定の JSON の形で全章を書いてください。',
+  RULES,
+].join('\n');
+
+export const SYSTEM_REVISE = [
+  'あなたは健康報告書の執筆者です。前回の原稿に、検証で見つかった問題 (issues) があります。',
+  '問題をすべて解消した原稿全体を、同じ JSON の形で書き直してください。問題の無い箇所も含めて全章を返します。',
+  RULES,
+].join('\n');
+
+export const SYSTEM_AUDIT = [
+  'あなたは健康報告書の監査担当です。原稿を入力 (facts・Elith 原文) と照らし、次の問題だけを issues に挙げてください。',
+  'contradiction (入力や原稿内の他の記述と矛盾)、over_interpretation (入力が言っていないことを言う・過度な解釈)、',
+  'ungrounded (evidence_ids の根拠が文の内容を支えていない)、semantic_mismatch (数値は合っているが意味が違う)、vague (具体性が無く行動に移せない)。',
+  'path は原稿内の位置 (例 summary.strengths[0])。問題が無ければ issues は空配列。文章を書き直さないでください。',
+].join('\n');
+
+export const AUDIT_SCHEMA = {
   type: 'object',
   properties: {
-    strengths: TEXTS,
-    needs_attention: TEXTS,
-    priority_action: TEXT,
-    actions: {
+    issues: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
-          theme: { type: 'string', enum: ['diet', 'exercise', 'sleep', 'alcohol', 'checkup'] },
-          title: TEXT, rationale: TEXT, tracking_label: { type: 'string' },
+          path: { type: 'string' },
+          code: { type: 'string', enum: ['contradiction', 'over_interpretation', 'ungrounded', 'semantic_mismatch', 'vague'] },
+          message: { type: 'string' },
         },
-        required: ['theme', 'title', 'rationale', 'tracking_label'],
+        required: ['path', 'code', 'message'],
       },
     },
-    diet_good: TEXTS, exercise_good: TEXTS, exercise_improve: TEXTS, sleep_keep: TEXTS, sleep_improve: TEXTS,
   },
-  required: ['strengths', 'needs_attention', 'actions'],
+  required: ['issues'],
 };
-
-export const SYSTEM_PROMPT = [
-  'あなたは健康報告書の文章を、一般の読者が短時間で理解できる日本語に整える編集者です。',
-  '【厳守】与えられた facts にある項目名・数値・単位だけを使う。新しい数値・病名・目標値を作らない。',
-  '【厳守】各文の evidence_ids には、その文の根拠になった fact_id だけを入れる。',
-  '【厳守】診断の断定、治癒や効果の約束、受診時期の指定、薬や治療の指示、恐怖をあおる表現をしない。',
-  '受診・相談に触れる文は medical_review_required を true にする。',
-  '5つの行動 (actions) は「食事・運動・睡眠・飲酒・検査結果の確認」のうち根拠がある主題だけを、1文で具体的に書く。',
-  '1文は80字以内。叱責や恥を与える言い方をしない。',
-].join('\n');
-
-/** LLM へ渡す最小入力 (氏名・UID・パスを含めない)。 */
-export function buildLlmInput(b: EvidenceBundle) {
-  return {
-    facts: b.facts
-      .filter((f) => f.domain === 'lab' && f.sourceSide === 'input' && f.dateOrigin !== 'folder_date' || f.domain === 'lifestyle')
-      .filter((f) => f.domain !== 'lab' || outOfRange(f) !== null)
-      .slice(0, 80)
-      .map((f) => ({
-        fact_id: f.factId, item: f.name, value: f.value, unit: f.unit ?? null,
-        ref_low: f.refLow ?? null, ref_high: f.refHigh ?? null,
-        range: f.domain === 'lab' ? outOfRange(f) : null,
-      })),
-  };
-}
-
-type Raw = { text?: unknown; evidence_ids?: unknown; medical_review_required?: unknown };
-const toText = (r: Raw | undefined | null): EvidenceText | null => {
-  if (!r || typeof r.text !== 'string') return null;
-  return {
-    text: r.text.trim(),
-    evidenceIds: Array.isArray(r.evidence_ids) ? r.evidence_ids.filter((x): x is string => typeof x === 'string') : [],
-    origin: 'llm_rephrase',
-    // LLM の言い換えは全文を医学的確認の対象にする (本人申告の false を信用しない)。
-    medicalReviewRequired: true,
-    reviewReason: r.medical_review_required === true ? 'LLM が受診・相談に関わると申告' : 'LLM による言い換え',
-  };
-};
-const toTexts = (v: unknown) => (Array.isArray(v) ? v.map((x) => toText(x as Raw)).filter((x): x is EvidenceText => !!x) : []);
-
-export class LlmNotAllowedError extends Error {}
-
-export async function llmTextPlan(
-  b: EvidenceBundle, transport: LlmTransport, opts: { allowRealPatientData?: boolean; findings?: FindingCard[] } = {},
-): Promise<TextPlan> {
-  if (!b.synthetic && !opts.allowRealPatientData) {
-    throw new LlmNotAllowedError('実患者データの外部 LLM 送信は未承認です (合成データのみ可)');
-  }
-  const input = buildLlmInput(b);
-  const raw = await transport.generate(SYSTEM_PROMPT, JSON.stringify(input), PLAN_SCHEMA);
-  let j: Record<string, unknown>;
-  try { j = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, '')); }
-  catch { throw new Error('llm_unparsable'); }
-  const actions: ActionItem[] = (Array.isArray(j.actions) ? j.actions : []).slice(0, 5).flatMap((a, i) => {
-    const o = a as Record<string, unknown>;
-    const title = toText(o.title as Raw);
-    const rationale = toText(o.rationale as Raw);
-    const theme = o.theme as ActionItem['theme'];
-    if (!title || !rationale || !['diet', 'exercise', 'sleep', 'alcohol', 'checkup'].includes(theme)) return [];
-    return [{ id: `act-${i + 1}`, theme, title, rationale, trackingLabel: String(o.tracking_label ?? '').slice(0, 30) }];
-  });
-  return {
-    strengths: toTexts(j.strengths),
-    needsAttention: toTexts(j.needs_attention),
-    priorityAction: toText(j.priority_action as Raw),
-    actions,
-    findings: opts.findings ?? [],
-    dietFocus: toTexts(j.needs_attention).slice(0, 3),
-    dietGood: toTexts(j.diet_good),
-    exerciseGood: toTexts(j.exercise_good),
-    exerciseImprove: toTexts(j.exercise_improve),
-    sleepKeep: toTexts(j.sleep_keep),
-    sleepImprove: toTexts(j.sleep_improve),
-    generator: `llm:${transport.model}`,
-  };
-}
 
 /** 本番用の送受信 (既存 `gemini.ts` を使う)。サーバ側からだけ呼ぶ。 */
 export async function geminiTransport(apiKey: string, model: string): Promise<LlmTransport> {
@@ -134,7 +120,7 @@ export async function geminiTransport(apiKey: string, model: string): Promise<Ll
       const res = await callGemini(apiKey, {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: user }] }],
-        generationConfig: { responseMimeType: 'application/json', responseSchema: schema, maxOutputTokens: 4096 },
+        generationConfig: { responseMimeType: 'application/json', responseSchema: schema, maxOutputTokens: 32768 },
       }, model);
       return extractText(res);
     },
