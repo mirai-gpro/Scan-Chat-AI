@@ -120,7 +120,9 @@ export function checkImportAnswers(raw: unknown): ImportCheck {
         problems.push({ id, reason: `${min}〜${max} の整数で渡してください` });
         continue;
       }
-      answers[id] = `${n} / ${max}`; // engine と同じ形
+      // **engine と同じく数値で持つ** (live-controller.ts の toAnswerValue)。
+      // 表示の「7 / 10」は formatAnswerLabel が付ける。文字列で持つと「7 / 10 / 10」になる (2026-12-05 実障害)
+      answers[id] = n;
       continue;
     }
 
