@@ -32,6 +32,7 @@
  */
 import type { APIRoute } from 'astro';
 import { isAdminAuthorized } from '../../../../lib/api-auth';
+import { parseExclusions, applyRowExclusions } from '../../../../lib/additional-row-exclusion';
 import { refreshConfig, cfgBool } from '../../../../lib/app-config';
 import {
   sanitizeMeasurementsForDelivery, canonicalizeEnabled, obsDedupEnabled,
@@ -174,8 +175,26 @@ export const POST: APIRoute = async ({ request }) => {
   const originalKey = str(body.originalKey);
   if (!originalKey) return json({ ok: false, error: 'original_key_required' }, 400);
 
-  const parts = Array.isArray(body.parts) ? (body.parts as AdditionalPageLike[]) : [];
-  if (parts.length === 0) return json({ ok: false, error: 'parts_required', detail: '① 解析・確認 の結果が要ります' }, 400);
+  const rawParts = Array.isArray(body.parts) ? (body.parts as AdditionalPageLike[]) : [];
+  if (rawParts.length === 0) return json({ ok: false, error: 'parts_required', detail: '① 解析・確認 の結果が要ります' }, 400);
+
+  // ── 管理者が外した行 (2026-12-05)。**何かを書く前に**確定させる ─────────
+  // 外すだけ (値の書き換え・行の追加はさせない)。Markdown からも外して本物のパーサで
+  // 消えたことを確かめ、特定できなければ 1 バイトも書かずに止める (`additional-row-exclusion.ts`)。
+  const exclusions = parseExclusions(body.exclude);
+  if (exclusions === null) return json({ ok: false, error: 'invalid_exclude' }, 400);
+  if (exclusions.length && isItemsFormat(testType)) {
+    return json({ ok: false, error: 'exclude_not_supported', detail: 'この検査の種類では行を外せません' }, 400);
+  }
+  const excluded = applyRowExclusions(rawParts, exclusions);
+  if (excluded.unmatched.length) {
+    return json({
+      ok: false, error: 'exclusion_not_found',
+      detail: '外す行を読み取り結果の中で特定できませんでした。何も保存していません。① 解析・確認 からやり直してください。',
+      unmatched: excluded.unmatched,
+    }, 400);
+  }
+  const parts = excluded.parts;
 
   // ── 1〜2: 解析結果のマージ（**新しい整形を作らない**・§11 / §12 / §14）────
   const items: unknown[] = [];
@@ -364,6 +383,7 @@ export const POST: APIRoute = async ({ request }) => {
     page_count: parts.length,
     rows: saved.rows, // items 形式の 0 は正常
     item_count: deliverItems.length,
+    excluded_rows: excluded.removed, // 管理者が外した行の数
     /*
      * 人間ドック由来 派生 blood の後処理の結果 (§9 / §11 / §8)。**黙らせない** —
      * 「検診を登録したのに Dashboard の血液が増えない」が静かに起きないように、
