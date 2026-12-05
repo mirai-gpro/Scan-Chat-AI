@@ -91,6 +91,22 @@ function makeDb(seed = {}) {
     const api = {
       select(cols) { st.cols = cols; return api; },
       insert(r) { st.op = 'insert'; st.insertRows = Array.isArray(r) ? r : [r]; return api; },
+      /*
+       * `ignoreDuplicates` の upsert だけ再現する (2026-12-05)。追加検査の登録が
+       * 書く前に `app_users` の行を用意するようになった (`app-user-placeholder.ts`)。
+       * 既にある行は触らず、無い行だけ足す = 実 Supabase と同じ。
+       */
+      upsert(r, opts = {}) {
+        const rowsIn = Array.isArray(r) ? r : [r];
+        const key = opts.onConflict;
+        const cur = tables[name] ?? (tables[name] = []);
+        for (const row of rowsIn) {
+          const hit = key ? cur.find((x) => x[key] === row[key]) : null;
+          if (hit) { if (!opts.ignoreDuplicates) Object.assign(hit, row); }
+          else cur.push({ ...row });
+        }
+        return Promise.resolve({ data: null, error: null });
+      },
       update(v) { st.op = 'update'; st.values = v; return api; },
       delete() { st.op = 'delete'; return api; },
       eq(c, v) { st.filters.push(['eq', c, v]); return api; },
