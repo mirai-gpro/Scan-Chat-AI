@@ -790,6 +790,18 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
   - **先方へ報告 (§4.3)**: **PDF の署名付き URL を返す Lambda が無認証**。実測でシリアル番号だけで
     署名付き URL が返る (存在しないシリアルで確認・実在シリアルは試していない)。Wellfort 経由で伝える。
 - 生活習慣・問診 (`LifestyleQuestionnaireData`) … アプリの AI 問診
+  - **【紙の問診票を管理者が入れる口 2026-12-05・発注者指示】`POST /api/admin/interview-import`**
+    (Bearer `ADMIN_API_KEY`・UI は wellfort-site `/admin/interview-import`)。送り先の uid と
+    **問診の実施日 (必須・今日へ落とさない)** を指定して、アプリの AI問診と同じ形で書き出す。
+    本人経路 `/api/interview/export` は 2026-09-30 (§19.4) から**ログイン中の本人にしか書かない**ので、
+    トランスコスモスのときの「中継から `clientId` を指定」は**もう効かない** — その代わりの口。
+    - 回答の検査は `src/lib/interview-admin-import.ts` (engine を通らない分の代わり):
+      知らない設問 ID・**分岐で出ない設問への回答** (`resolvePath` で判定)・型違い・matrix の形違いは止める。
+      **選択肢に無い自由記述は原文のまま渡す** (トランスコスモス裁定 Q8/Q9 と同じ・「120g」等) が一覧に出す。
+      **アプリでは単一選択の list に紙の複数回答があっても 1 件に落とさない** (例 E-TYPE) が一覧に出す。
+    - 年齢・性別は body から受けず `resolveTargetSubject` (スペシャルは登録した生年月日・性別)。
+      送り先はスペシャルアカウントか `app_users` に在る uid だけ。書けたら `interview_completions` も残す。
+    - 検証 `npm run verify:interview-import` 32 件 (CI の A 層)・退行注入 3 種。
 
 ### 検査値と原本の保存 (2026-08-20 確定・発注者承認)
 - **検査値 = 案A-3 (ハイブリッド)**。`diagnosis.test_artifacts.measurements` (jsonb・原本忠実の全記録) と
