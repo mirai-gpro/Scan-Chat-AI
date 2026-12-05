@@ -112,17 +112,43 @@ export const AUDIT_SCHEMA = {
 };
 
 /** 本番用の送受信 (既存 `gemini.ts` を使う)。サーバ側からだけ呼ぶ。 */
-export async function geminiTransport(apiKey: string, model: string): Promise<LlmTransport> {
+/** 1 回の呼び出しの記録 (トークン数・所要時間)。本文は持たない。 */
+export interface LlmCallRecord {
+  task: string;
+  ms: number;
+  ok: boolean;
+  promptTokens: number | null;
+  outputTokens: number | null;
+  thoughtsTokens: number | null;
+  totalTokens: number | null;
+  finishReason: string | null;
+  error?: string;
+}
+
+export async function geminiTransport(apiKey: string, model: string, onCall?: (r: LlmCallRecord) => void): Promise<LlmTransport> {
   const { callGemini, extractText } = await import('../gemini');
   return {
     model,
     async generate(system, user, schema) {
-      const res = await callGemini(apiKey, {
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: 'user', parts: [{ text: user }] }],
-        generationConfig: { responseMimeType: 'application/json', responseSchema: schema, maxOutputTokens: 32768 },
-      }, model);
-      return extractText(res);
+      let task = 'unknown';
+      try { task = String((JSON.parse(user) as { task?: unknown }).task ?? 'unknown'); } catch { /* 記録用のみ */ }
+      const t0 = Date.now();
+      try {
+        const res = await callGemini(apiKey, {
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: 'user', parts: [{ text: user }] }],
+          generationConfig: { responseMimeType: 'application/json', responseSchema: schema, maxOutputTokens: 32768 },
+        }, model);
+        const u = res.usageMetadata ?? {};
+        onCall?.({ task, ms: Date.now() - t0, ok: true,
+          promptTokens: u.promptTokenCount ?? null, outputTokens: u.candidatesTokenCount ?? null,
+          thoughtsTokens: u.thoughtsTokenCount ?? null, totalTokens: u.totalTokenCount ?? null,
+          finishReason: (res.candidates?.[0] as { finishReason?: string } | undefined)?.finishReason ?? null });
+        return extractText(res);
+      } catch (e) {
+        onCall?.({ task, ms: Date.now() - t0, ok: false, promptTokens: null, outputTokens: null, thoughtsTokens: null, totalTokens: null, finishReason: null, error: String((e as Error).message ?? e).slice(0, 300) });
+        throw e;
+      }
     },
   };
 }

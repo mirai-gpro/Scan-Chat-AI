@@ -6,8 +6,12 @@
  *
  * 見るもの (いずれも事実・構造の照合で、文の良し悪しの判定はしない):
  *   1. 根拠 ID が 1 つ以上あり、すべて Evidence Bundle (事実 or Elith 原文の章 `el:<key>`) に在る
- *   2. 文中の数値が、引いた根拠のどれかに在る (または引いた事実の件数) = 元データに無い数値を書いていない
- *   3. 文中の日付が、引いた根拠の検査日・回答日・原文の日付のどれかと一致する
+ *   2. 文中の数値が、引いた根拠のどれかに在る = 元データに無い数値を書いていない
+ *      - 検査日の年月日の数字は**数値の根拠にしない** (日付は 3. で日付として照合する)
+ *      - AI疾病予測の「5 年」「10 年」は、その期間の結果が対象の事実に在るときだけ
+ *      - 件数 (「3 回分」等) は、推移系列の全点を引いたときのその系列の点数だけ
+ *        (根拠 ID の個数を件数とみなさない)
+ *   3. 文中の日付 (年月日・年月・年・月日) が、引いた根拠の検査日・回答日・原文の日付と一致する
  *   4. 原票の基準範囲と逆のこと (範囲外なのに「基準内」等) を書いていない
  *   5. 禁止表現 (診断の断定・効果の約束・受診時期の独断・治療の指示・恐怖をあおる語) が無い
  *   6. マークアップ・URL が無い・長すぎない
@@ -31,28 +35,44 @@ export const MAX_LEN = 240;
 /** 英字に続く数字 (HbA1c・CA19-9 等) は項目名の一部。数字で始まる語 (1200kcal) は数値として扱う。 */
 const ALNUM_NAME = /[A-Za-z]+\d+[A-Za-z\d-]*/g;
 const DATE_RE = /(\d{4})\s*[年/.\-]\s*(\d{1,2})\s*[月/.\-]\s*(\d{1,2})/g;
+/** 年月日でない部分日付。**日付として**照合し、数値の照合からは外す。 */
+const PARTIAL_DATE_RES: { re: RegExp; key: (m: RegExpMatchArray) => (iso: string) => boolean }[] = [
+  { re: /(\d{4})\s*年\s*(\d{1,2})\s*月/g, key: (m) => (iso) => iso.startsWith(`${m[1]}-${m[2].padStart(2, '0')}-`) },
+  { re: /(\d{1,2})\s*月\s*(\d{1,2})\s*日/g, key: (m) => (iso) => iso.endsWith(`-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`) },
+  { re: /(\d{4})\s*年(?!\s*\d)/g, key: (m) => (iso) => iso.startsWith(`${m[1]}-`) },
+];
 
 const nums = (s: string) => (s.replace(ALNUM_NAME, ' ').match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(Number(n)));
 const isoOf = (y: string, m: string, d: string) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+/** 年月日・年月・月日・年 を空白にする (日付の数字を数値として扱わない)。 */
+const stripDates = (s: string) => PARTIAL_DATE_RES.reduce((acc, { re }) => acc.replace(re, ' '), s.replace(DATE_RE, ' '));
 const datesIn = (s: string) => [...s.matchAll(DATE_RE)].map((m) => isoOf(m[1], m[2], m[3]));
 
 function factNumbers(f: Fact, into: Set<string>) {
   const add = (v: unknown) => { if (v != null) for (const n of String(v).match(/\d+(?:\.\d+)?/g) ?? []) into.add(String(Number(n))); };
-  add(f.value); add(f.refLow); add(f.refHigh); add(f.name); add(f.unit); add(f.testDate);
+  // 検査日は入れない (年月日の数字が無関係な数値の根拠にならないように)
+  add(f.value); add(f.refLow); add(f.refHigh); add(f.name); add(f.unit);
   for (const v of Object.values(f.attrs ?? {})) add(v);
-  // AI 疾病予測の値は「5 年・10 年発症率」と定義されている (期間は事実の定義の一部)
-  if (f.domain === 'ai_prediction') { into.add('5'); into.add('10'); }
+  // AI 疾病予測: 期間は、その期間の結果が在るときだけ根拠になる
+  //   value = 10 年発症率 (evidence.ts は 10 年が数値の行しか事実にしない) / attrs.five_year = 5 年発症率
+  if (f.domain === 'ai_prediction') {
+    if (typeof f.value === 'number' && Number.isFinite(f.value)) into.add('10');
+    if (/\d/.test(String(f.attrs?.five_year ?? ''))) into.add('5');
+  }
 }
 
 export interface EvidenceIndex {
   facts: Map<string, Fact>;
   sections: Map<string, string>; // el:<key> → 原文
+  /** 推移系列ごとの事実 ID (件数を根拠にできるのは系列の全点を引いたときだけ)。 */
+  series: string[][];
 }
 
 export function indexEvidence(b: EvidenceBundle): EvidenceIndex {
   return {
     facts: new Map(b.facts.map((f) => [f.factId, f])),
     sections: new Map(b.elithSections.map((s) => [`el:${s.key}`, s.text])),
+    series: b.trends.map((t) => t.points.map((pt) => pt.factId)),
   };
 }
 
@@ -72,15 +92,23 @@ export function checkText(path: string, t: EvidenceText, ix: EvidenceIndex): Man
     const f = ix.facts.get(id);
     const sec = ix.sections.get(id);
     if (f) { cited.push(f); factNumbers(f, allowed); if (f.testDate) allowedDates.add(f.testDate); }
-    else if (sec != null) { for (const n of nums(sec)) allowed.add(n); for (const d of datesIn(sec)) allowedDates.add(d); }
+    else if (sec != null) { for (const n of nums(stripDates(sec))) allowed.add(n); for (const d of datesIn(sec)) allowedDates.add(d); }
     else out.push(p(path, 'unknown_evidence', `根拠 ID「${id}」は入力にありません`));
   }
-  // 引いた事実の件数 (「4 回分の記録」等) は根拠から導ける数
-  if (cited.length) allowed.add(String(cited.length));
+  // 件数は「推移系列の全点を引いた」ときのその系列の点数だけ (根拠 ID の個数は件数ではない)
+  const citedIds = new Set(t.evidenceIds);
+  for (const ids of ix.series) if (ids.length && ids.every((id) => citedIds.has(id))) allowed.add(String(ids.length));
   for (const d of datesIn(t.text)) {
     if (!allowedDates.has(d)) out.push(p(path, 'date_not_in_evidence', `日付 ${d} は引いた根拠の検査日・回答日にありません`));
   }
-  const textNoDates = t.text.replace(DATE_RE, ' ');
+  const noFull = t.text.replace(DATE_RE, ' ');
+  for (const { re, key } of PARTIAL_DATE_RES) {
+    for (const m of noFull.matchAll(re)) {
+      const hit = key(m);
+      if (![...allowedDates].some(hit)) out.push(p(path, 'date_not_in_evidence', `日付「${m[0]}」は引いた根拠の検査日・回答日にありません`));
+    }
+  }
+  const textNoDates = stripDates(t.text);
   for (const n of new Set(nums(textNoDates))) {
     if (!allowed.has(n)) out.push(p(path, 'number_not_in_evidence', `数値 ${n} は引いた根拠にありません`));
   }
