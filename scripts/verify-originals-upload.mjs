@@ -136,6 +136,29 @@ for (const [label, input, expect] of [
     ok(Object.keys(r.headers).sort().join(',') === signedSet, '返すヘッダ = 署名したヘッダ (完全一致)', signedSet);
   }
 }
+// ── 人間ドック・健康診断 (2026-12-05) ──────────────────────────────
+// 医療機関の結果票は**氏名入りのファイル名**で届くことが多い。10 年消せない置き場に
+// 氏名を残さないよう、保存名を中身の SHA-256 にしていることを固定する。
+console.log('\n④-3 人間ドック・健康診断の原本');
+ok(m.ORIGINAL_COMPANIES.includes('health_checkup'), '検査種類 health_checkup を受け付ける');
+ok(m.isOriginalUploadKey('lab_results/health_checkup/2026/12/' + 'a'.repeat(64) + '.pdf'), '通す: health_checkup の規則どおりのキー');
+ok(!m.isOriginalUploadKey('lab_results/health_check/2026/12/a.pdf'), '弾く: 一覧に無い名前 (_ を許しても許可リストは効く)');
+{
+  const r = await m.createOriginalUploadTicket({ company: 'health_checkup', fileName: '山田太郎_人間ドック結果.pdf', bytes: 1000, sha256Base64: SHA_B64 });
+  ok(r.ok === true, '通す: 人間ドックの PDF');
+  if (r.ok) {
+    const hex = Buffer.from(SHA_B64, 'base64').toString('hex');
+    ok(new RegExp(`^lab_results/health_checkup/\\d{4}/\\d{2}/${hex}\\.pdf$`).test(r.key), '保存名は中身の SHA-256 (元のファイル名を使わない)', r.key);
+    ok(!r.key.includes('山田') && !decodeURIComponent(r.url).includes('山田'), '氏名がキーにも URL にも残らない');
+  }
+  const g = await m.createOriginalUploadTicket({ company: 'genoplan', fileName: '遺伝子結果.pdf', bytes: 1000, sha256Base64: SHA_B64 });
+  ok(g.ok === true && g.key.endsWith('/遺伝子結果.pdf'), '他の 4 社は従来どおり元のファイル名 (既存の原本と名前の付け方を変えない)', g.ok ? g.key : '');
+}
+{
+  const reg = readFileSync('src/pages/api/admin/lab-results/register.ts', 'utf8');
+  ok(/health_checkup:\s*'health_checkup'/.test(reg), 'register が health_checkup を検査種別へ写す');
+}
+
 ok(m.MAX_ORIGINAL_BYTES === 40 * 1024 * 1024, '上限は 40 MB (UI の名乗りと一致・2026-12-05 に 20→40)');
 
 // ── ⑤ 口に認可が付いているか ────────────────────────────────────

@@ -46,8 +46,12 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { getOriginalsS3Config, sha256Hex, type OriginalsS3Config } from './originals-storage';
 import { isAdditionalOriginalKey } from './additional-originals';
 
-/** `upload.ts` の LAB_COMPANY_TO_TEST_TYPE と同じ 4 社。キーの階層に入る。 */
-export const ORIGINAL_COMPANIES = ['rieger', 'prevent', 'genoplan', 'laif'] as const;
+/**
+ * `register.ts` の LAB_COMPANY_TO_TEST_TYPE と同じ集合。キーの階層に入る。
+ * 【2026-12-05】`health_checkup` (人間ドック・健康診断) を足した — 検査会社ではなく
+ * 受診した医療機関の結果票なので、会社名でなく検査の種類で名乗る (発注者指示)。
+ */
+export const ORIGINAL_COMPANIES = ['rieger', 'prevent', 'genoplan', 'laif', 'health_checkup'] as const;
 export type OriginalCompany = (typeof ORIGINAL_COMPANIES)[number];
 
 /**
@@ -127,7 +131,7 @@ export function isOriginalUploadKey(key: unknown): key is string {
   if (key.includes('..') || key.includes('//') || key.startsWith('/')) return false;
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(key)) return false;
-  const m = /^lab_results\/([a-z]+)\/(\d{4})\/(\d{2})\/([^/]+)$/.exec(key);
+  const m = /^lab_results\/([a-z_]+)\/(\d{4})\/(\d{2})\/([^/]+)$/.exec(key);
   if (!m) return false;
   if (!(ORIGINAL_COMPANIES as readonly string[]).includes(m[1])) return false;
   const mo = Number(m[3]);
@@ -184,7 +188,16 @@ export async function createOriginalUploadTicket(input: {
     return { ok: false, error: 'too_large', detail: `${MAX_ORIGINAL_BYTES / 1024 / 1024} MB 以下にしてください` };
   }
 
-  const key = buildOriginalKey(company as OriginalCompany, name);
+  /*
+   * **人間ドック・健康診断は保存名を中身の SHA-256 にする** (2026-12-05)。
+   * 医療機関の結果票は**氏名入りのファイル名**で届くことが多く、そのまま保存キーへ入れると
+   * 10 年消せない置き場に氏名が残る。中身のハッシュなら同じファイルは同じ名前になる。
+   * 他の 4 社は従来どおり (既に取り込んだ原本と名前の付け方を変えない)。
+   */
+  const keyName = company === 'health_checkup'
+    ? `${Buffer.from(input.sha256Base64, 'base64').toString('hex')}.${name.split('.').pop()!.toLowerCase()}`
+    : name;
+  const key = buildOriginalKey(company as OriginalCompany, keyName);
   // サーバが組んだキーでも、署名の直前にもう一度検査する (組み立ての誤りを通さない)。
   if (!isOriginalUploadKey(key)) return { ok: false, error: 'invalid_key', detail: key };
 

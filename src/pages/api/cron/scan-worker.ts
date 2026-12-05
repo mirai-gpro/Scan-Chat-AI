@@ -22,6 +22,7 @@ import { fetchScanUpload } from '../../../lib/scan-upload-ticket';
 import { readScanPage } from '../../../lib/scan-read-page';
 import { stripColumnFromTables, joinPageMarkdown } from '../../../lib/scan-markdown';
 import { saveScanResult } from '../../../lib/scan-persist';
+import { keepScanOriginals, describeScanOriginals } from '../../../lib/scan-originals';
 import { isSpecialAccount } from '../../../lib/special-accounts';
 import { refreshConfig } from '../../../lib/app-config';
 import { putScanExport } from '../../../lib/scan-export-put';
@@ -195,11 +196,42 @@ async function runJob(
     }
 
     /*
+     * ── 原本を残す (2026-12-05・発注者指示「案B」) ──────────────────
+     * **下の削除より前に**、送信された全ページを原本バケットへ写す
+     * (`scan-originals.ts`)。読み取れなかったページも利用者が出した紙なので残す。
+     * **失敗してもジョブは成功のまま** — ここで投げると同じ紙をもう一度読み、
+     * 検査が二重に作られる。全部は残せなかった回は削除もしない
+     * (一時領域のライフサイクルが 1 日で消すまで、手で拾い直す余地を残す)。
+     */
+    let originalsComplete = true;
+    if (saved.artifactId) {
+      try {
+        const kept = await keepScanOriginals(sb, {
+          artifactId: saved.artifactId,
+          diagnosticUserId: job.diagnostic_user_id,
+          testDate: saved.testDate,
+          keys: job.image_keys,
+          // 関数の時間切れで途中で殺されないよう、読み取りと同じ締め切りを渡す。
+          deadline,
+        });
+        originalsComplete = kept.stored + kept.already === kept.total;
+        if (!originalsComplete) {
+          console.error(
+            `[scan-worker] 原本を全部は残せませんでした (job=${job.id}): ${describeScanOriginals(kept)} ${kept.errors.join(' | ')}`,
+          );
+        }
+      } catch (e) {
+        originalsComplete = false;
+        console.error('[scan-worker] 原本の保存で例外:', e instanceof Error ? e.message : e);
+      }
+    }
+
+    /*
      * **読み終わったら画像を消す** (§4.4-5)。失敗しても投げない —
      * バケットのライフサイクルが 1 日で必ず消すので、ここは早く消すための保険。
      */
     try {
-      await deleteObjects(job.image_keys);
+      if (originalsComplete) await deleteObjects(job.image_keys);
     } catch (e) {
       console.error('[scan-worker] 画像の削除に失敗 (ライフサイクルで消える):', e instanceof Error ? e.message : e);
     }
