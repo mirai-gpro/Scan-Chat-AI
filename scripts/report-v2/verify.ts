@@ -352,6 +352,11 @@ async function main() {
         !reportEntry.includes('REPORT_V2_PUBLIC_ENABLED') && !reportEntry.includes("get('legacy') ===") &&
         !v2Route.includes('REPORT_V2_PUBLIC_ENABLED') && v2Route.includes("['ready']") && v2Route.includes('notReady('),
         '⑬ V1 廃止: /report はサインイン済みを全員 V2 へ送る (代理表示の prefix 付き)・V1 へ戻す口が無い・未作成は準備中');
+      const bar = readFileSync(join(process.cwd(), 'src/lib/report-v2/save-bar.ts'), 'utf8');
+      const js = readFileSync(join(process.cwd(), 'public/report-v2-print.js'), 'utf8');
+      ok(v2Route.includes('saveBarHtml(') && bar.includes('data-save-go') && bar.includes('@media print{.v2bar,.v2steps{display:none') &&
+        js.includes('window.print()') && js.includes("(pointer: coarse)") && v2Route.includes("'sha256-") && !/script-src[^;]*unsafe-inline/.test(v2Route),
+        '⑬ V2 に「PDF にして保存する」(印刷には出さない)・PC は印刷ダイアログ/スマホは端末の手順・紙面のスクリプトはハッシュで許可 (unsafe-inline にしない)');
       const pick = readFileSync(join(process.cwd(), 'src/lib/report-v2/pick-version.ts'), 'utf8');
       ok(pick.includes("neq('status', 'superseded')") && pick.includes('reproduce:%:${key}') && !/from '\.\/(s3|llm|generate|visuals)/.test(pick),
         '⑬ V2 の版選びは最新受領から作った版だけ (通常・見本再現)・重い依存を引かない');
