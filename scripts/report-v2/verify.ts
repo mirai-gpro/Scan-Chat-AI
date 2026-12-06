@@ -22,6 +22,7 @@ import { walkTexts } from '../../src/lib/report-v2/manuscript';
 import { renderReportV2 } from '../../src/lib/report-v2/render';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { L } from '../../src/lib/report-v2/labels';
+import { photosOnlyRetry, PHOTO_RETRY_COOLDOWN_MS } from '../../src/lib/report-v2/synthetic-run';
 import { NOTICE_STATUS, PREVIEW_BANNERS } from '../../src/lib/report-v2/notices';
 import type { EvidenceText } from '../../src/lib/report-v2/types';
 import { stubImageClient, stubTransport, type StubMode } from './stub-llm';
@@ -317,6 +318,15 @@ async function main() {
       ok(reportEntry.includes("url.searchParams.get('legacy') !== '1'") &&
         reportEntry.includes("REPORT_V2_PUBLIC_ENABLED") && reportEntry.includes("status','ready"),
         '⑬ 本番の V2 切替は明示フラグ＋ready の場合だけ、legacy=1 で V1 に戻せる');
+      {
+        const now = Date.parse('2026-12-06T12:00:00Z'); const old = new Date(now - PHOTO_RETRY_COOLDOWN_MS - 1).toISOString();
+        const photo = { generation: { unresolved: [{ code: 'photos_missing' }] } };
+        ok(photosOnlyRetry({ status: 'needs_review', attempt_count: 1, completed_at: old, ...photo }, now), '⑰ 写真だけ欠けた回は間隔を空けて作り直す');
+        ok(!photosOnlyRetry({ status: 'needs_review', attempt_count: 1, completed_at: new Date(now - 60000).toISOString(), ...photo }, now), '⑰ 直後には作り直さない (連続リトライしない)');
+        ok(!photosOnlyRetry({ status: 'needs_review', attempt_count: 3, completed_at: old, ...photo }, now), '⑰ 3 回で打ち切る');
+        ok(!photosOnlyRetry({ status: 'needs_review', attempt_count: 1, completed_at: old, generation: { unresolved: [{ code: 'photos_missing' }, { code: 'coverage_missing' }] } }, now), '⑰ 文章の問題が残る回は作り直さない');
+        ok(!photosOnlyRetry({ status: 'ready', attempt_count: 1, completed_at: old, ...photo }, now), '⑰ 完成した回は作り直さない');
+      }
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
