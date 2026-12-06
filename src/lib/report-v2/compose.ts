@@ -7,6 +7,7 @@
  *
  * 2026-12-05 の発注者指示で、固定文で組む `templateTextPlan` は**撤去**した (V2 の文章は LLM 専任)。
  */
+import { buildReportBrief } from './brief';
 import { createHash } from 'node:crypto';
 import { L } from './labels';
 import { HEALTH_AGE_NAMES } from './evidence';
@@ -88,5 +89,6 @@ export function assembleDocument(
     references: b.references,
     audit: { reviewFlags: b.flags },
     draft: true,
+    brief: buildReportBrief(b),
   };
 }

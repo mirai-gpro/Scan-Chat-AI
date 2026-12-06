@@ -13,7 +13,9 @@ import { DirSource } from '../../src/lib/report-v2/dir-source';
 import { buildInventory } from '../../src/lib/report-v2/inventory';
 import { selectData } from '../../src/lib/report-v2/selection';
 import { buildEvidenceBundle, parseReferences } from '../../src/lib/report-v2/evidence';
-import { checkDensity, checkText, indexEvidence } from '../../src/lib/report-v2/validate';
+import { checkCoverage, checkDensity, checkText, indexEvidence } from '../../src/lib/report-v2/validate';
+import { buildReportBrief } from '../../src/lib/report-v2/brief';
+import { geminiImageClient } from '../../src/lib/report-v2/visuals';
 import { buildLlmInput, PROMPT_VERSION } from '../../src/lib/report-v2/llm';
 import { MAX_REVISIONS } from '../../src/lib/report-v2/generate';
 import { walkTexts } from '../../src/lib/report-v2/manuscript';
@@ -243,13 +245,52 @@ async function main() {
       const vis = vr.document?.visuals;
       ok(!!vis && vis.charts.length >= 4 && vis.charts.every((c) => c.origin === 'llm'), '⑮ 合成データで AI予測・遺伝子・推移・基準範囲のグラフを LLM 設計で組む');
       ok(!!vis && Object.keys(vis.images).length === 11 && (vr.html ?? '').includes('data:image/jpeg'), '⑮ 11 枠の画像を生成して紙面に入れる');
-      ok((vr.html ?? '').split('class="page').length - 1 === 20, '⑮ 写真・グラフを入れても 20 ページ構成');
+      ok((vr.html ?? '').split('class="page').length - 1 === 21, '⑮ 写真・グラフを入れても 21 ページ構成 (参考資料を含む・発注者許容 2026-12-06)');
       const vfail = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
         displayName: 'x', synthetic: true, llm: stubTransport('ok'), visuals: { imageClient: { generate: async () => { throw new Error('down'); } } } });
       ok(vfail.generation.status === 'needs_review' && vfail.generation.unresolved.some((i) => i.code === 'photos_missing'), '⑮ 写真が 1 枚も作れない回は photos_missing で needs_review (完成扱いにしない)');
       ok(!/data:image\/(jpeg|svg\+xml)/.test(vfail.html ?? ''), '⑮ 写真の代わりに SVG イラストや固定素材を入れない');
       ok(checkChart({ slot: 'trend', type: 'line', title: '尿酸の推移', caption: '', items: [{ fact_id: 't1', label: '2025/12', value: 7 }] },
         [{ fact_id: 't1', label: '尿酸', value: 7, unit: 'mg/dL', date: '2025-12-25', ref_low: null, ref_high: 7, secondary: null }]).issues.length === 0, '⑮ 推移の点は日付ラベルでもよい');
+    }
+
+    // ⑯ 重要情報の選定はプログラム (brief.ts)・網羅性と品質は正確性と別に検証 (発注者指示 2026-12-06)
+    {
+      const vb = buildSyntheticFiles();
+      const inv = await buildInventory(new MemorySource(vb));
+      const bb = buildEvidenceBundle(inv, selectData(inv, { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS }), { uid: SYN_UID, mode: 'reproduce', synthetic: true });
+      const br = buildReportBrief(bb);
+      const kn = br.keyFindings.map((i) => i.name);
+      ok(kn.length === 4 && ['空腹時血糖', '尿酸', 'eGFR', '総コレステロール'].every((n) => kn.includes(n)), `⑯ 今回の健診の範囲外 4 項目を選ぶ (${kn.join(',')})`);
+      ok(br.keyFindings.every((x, i, a) => i === 0 || (a[i - 1].deviation ?? 0) >= (x.deviation ?? 0)), '⑯ 範囲外は外れの大きい順');
+      ok(br.keyFindings.every((i) => i.date === '2025-12-25' && i.source === 'HealthCheckupData'), '⑯ 範囲外の値は今回の健診 (日付・出どころ付き)');
+      const ua = br.findingGroups.find((g) => g.system === 'uric_acid');
+      ok(!!ua && ua.otherSource.some((i) => i.source === 'BloodTestData' && i.date === '2025-09-11') && ua.outOfRange.every((i) => i.source === 'HealthCheckupData'), '⑯ 別の検査 (血液検査の尿酸) は今回の健診と別欄');
+      ok(br.trends.some((t) => t.name === '尿酸' && t.source === 'BloodTestData' && t.direction === 'down' && t.first.value === 7.2 && t.last.value === 6.5), '⑯ 推移は同じ検査・同じ項目で最初と最後と向き');
+      ok(br.relations.some((r) => r.system === 'uric_acid' && r.theme === 'alcohol') && br.lifestyle.some((a) => a.theme === 'sleep'), '⑯ 検査値と問診の組み合わせ・問診のテーマ分け');
+      ok(br.aiTop[0]?.name === '脂質異常症' && br.aiTop.length === 5 && br.geneticTop[0]?.name === '大腸がん' && br.geneticTop[0]?.value === 5 && br.geneticTop.length === 5, '⑯ AI予測・遺伝子の上位 5 件 (遺伝子はカテゴリ付きの行)');
+      ok(br.goodItems.length >= 4 && br.chapters.find((c) => c.chapter === 'findings')!.mustCover.length === br.findingGroups.length, '⑯ 良好な値と章ごとの必須項目');
+      ok((buildLlmInput(bb) as { chapter_briefs?: unknown }).chapter_briefs !== undefined, '⑯ 章ごとの選定を LLM 入力に渡す');
+      const rc = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS, displayName: 'x', synthetic: true, llm: stubTransport('coverage_then_fix') });
+      ok(rc.generation.rounds[0].issues.some((i) => i.code === 'coverage_missing') && rc.generation.status === 'complete_pending_approval', '⑯ 重要項目に触れない章 → coverage_missing → 再編集で解消');
+      ok(rc.document && checkCoverage(rc.document.manuscript, br).length === 0, '⑯ 完成原稿は全章の必須項目を扱う');
+      const lq = stubTransport('quality_once');
+      const rq = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS, displayName: 'x', synthetic: true, llm: lq });
+      ok(rq.generation.rounds.map((x) => x.kind).join() === 'generate,audit,revise,audit' && rq.generation.rounds[1].issues.some((i) => i.code === 'quality_generic' && i.source === 'llm_quality'), '⑯ 品質レビューの major → 再編集 → 再監査');
+      ok(!rq.generation.rounds[1].issues.some((i) => i.code === 'quality_unnatural'), '⑯ 品質の minor は再編集を止めない (記録のみ)');
+      ok(!!rq.generation.quality && rq.generation.checks?.coverage === 0 && rq.generation.checks?.accuracy === 0, '⑯ 品質採点と 3 つの検証件数を生成履歴に残す');
+      const tiles = (rc.html ?? '').split('class="tile ').length - 1;
+      ok(tiles >= 4 && (rc.html ?? '').includes(L.keyCheckupValues), '⑯ タイル・推移ページの範囲外一覧はプログラムの選定から組む');
+      ok((rc.html ?? '').includes(L.subFindings) && (rc.html ?? '').includes('class="refs"'), '⑯ 見本どおりの説明行と印刷される参考資料ページ');
+      // 画像: 無料枠 (FreeTier) の 429 なら総当たりせず即停止
+      const realFetch = globalThis.fetch; let n = 0;
+      globalThis.fetch = (async () => { n++; return new Response(JSON.stringify({ error: { status: 'RESOURCE_EXHAUSTED', message: 'quota', details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '0' }] }] } }), { status: 429 }); }) as typeof fetch;
+      try {
+        const ic = geminiImageClient('x', ['m1', 'm2', 'm3']);
+        const e1 = await ic.generate('p', '1:1').then(() => '', (e) => String(e));
+        const e2 = await ic.generate('p', '1:1').then(() => '', (e) => String(e));
+        ok(n === 1 && /image_quota_free_tier/.test(e1) && /image_quota_free_tier/.test(e2), `⑯ 画像は無料枠の 429 で即停止し、以後呼ばない (呼び出し ${n} 回)`);
+      } finally { globalThis.fetch = realFetch; }
     }
 
     // ⑬ V1 を変えていない

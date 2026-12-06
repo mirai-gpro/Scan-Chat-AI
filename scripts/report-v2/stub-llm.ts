@@ -12,18 +12,20 @@ export type StubMode =
   | 'ok' | 'no_response' | 'unparsable'
   | 'fabricate_then_fix' | 'fabricate_always'
   | 'missing_chapter' | 'unknown_evidence' | 'semantic_mismatch'
-  | 'audit_flags' | 'audit_once' | 'audit_unavailable';
+  | 'audit_flags' | 'audit_once' | 'audit_unavailable'
+  | 'quality_once' | 'coverage_then_fix';
 
 type InFact = {
   fact_id: string; domain: string; item: string; value: number | string; unit: string | null;
   range_vs_reference: 'high' | 'low' | 'in' | null; is_current_checkup: boolean; test_date: string | null;
   attrs: Record<string, unknown> | null;
 };
-type In = { facts: InFact[]; elith_sections: { evidence_id: string }[]; trends: { item: string; points: { fact_id: string }[] }[] };
+type In = { facts: InFact[]; elith_sections: { evidence_id: string }[]; trends: { item: string; points: { fact_id: string }[] }[];
+  chapter_briefs?: { chapters: { chapter: string; must_cover: { any_of: string[] }[] }[] } };
 
 const jp = (iso: string | null) => { if (!iso) return ''; const [y, m, d] = iso.split('-').map(Number); return `${y}年${m}月${d}日`; };
 
-export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: boolean; unknown?: boolean; mismatch?: boolean } = {}) {
+export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: boolean; unknown?: boolean; mismatch?: boolean; skipCoverage?: boolean } = {}) {
   const F = input.facts;
   const el = input.elith_sections[0]?.evidence_id ?? F[0]?.fact_id;
   const T = (text: string, ids: (string | undefined)[]) => ({ text, evidence_ids: ids.filter((x): x is string => !!x) });
@@ -125,6 +127,18 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
   m.diet.menus.forEach((x) => pad(x.description, '主食・主菜・副菜をそろえる日の参考にし、作った日は記録しておきましょう。'));
   m.exercise.activities.forEach((x) => pad(x.description, 'その日の体調に合わせて無理のない範囲で続け、行った日はチェック欄に記録しておきましょう。'));
   m.diet.fourWeek.forEach((x) => pad(x, 'できたことと難しかったことを週末に振り返り、翌週も続けたい工夫を一つ選んで記録しておきましょう。無理なく続けやすいことを何よりも優先してください。'));
+  // プログラムが選んだ章ごとの必須項目 (chapter_briefs) を、その章の先頭の文の根拠に入れる
+  // (スタブは文章を評価しない。網羅性の検査を経路として通すため)。
+  const head: Record<string, { evidence_ids: string[] } | undefined> = {
+    summary: m.summary.lead, findings: m.findings[0]?.explanation, trends: m.trends.commentary[0], diet: m.diet.lead,
+    exercise: m.exercise.lead, sleep: m.sleep.lead, alcoholSmoking: m.alcoholSmoking.commentary,
+    aiPrediction: m.aiPrediction?.commentary, genetic: m.genetic?.commentary,
+  };
+  for (const ch of opt.skipCoverage ? [] : input.chapter_briefs?.chapters ?? []) {
+    const t = head[ch.chapter];
+    if (!t) continue;
+    for (const r of ch.must_cover) if (r.any_of[0] && !r.any_of.some((x) => t.evidence_ids.includes(x))) t.evidence_ids.push(r.any_of[0]);
+  }
   if (opt.unknown) m.summary.lead.evidence_ids = ['zz-999'];
   return m;
 }
@@ -148,13 +162,18 @@ export function stubTransport(mode: StubMode = 'ok'): LlmTransport & { calls: st
         if (mode === 'audit_flags' || (mode === 'audit_once' && audits === 1)) {
           return JSON.stringify({ issues: [{ path: 'summary.lead', code: 'contradiction', message: '（スタブ）監査で矛盾を指摘' }] });
         }
-        return JSON.stringify({ issues: [] });
+        if (mode === 'quality_once' && audits === 1) {
+          return JSON.stringify({ issues: [], quality: { chapters: [{ chapter: 'diet', specificity: 2, linkage: 2, clarity: 4, naturalness: 3, comment: '（スタブ）' }],
+            findings: [{ path: 'diet.lead', code: 'generic', severity: 'major', message: '（スタブ）一般論' }, { path: 'sleep.lead', code: 'unnatural', severity: 'minor', message: '（スタブ）' }] } });
+        }
+        return JSON.stringify({ issues: [], quality: { chapters: [{ chapter: 'summary', specificity: 4, linkage: 4, clarity: 4, naturalness: 4, comment: '（スタブ）' }], findings: [] } });
       }
       const revise = u.task === 'revise';
       return JSON.stringify(stubManuscript(u.input, {
         fabricate: mode === 'fabricate_always' || (mode === 'fabricate_then_fix' && !revise),
         missing: mode === 'missing_chapter',
         unknown: mode === 'unknown_evidence',
+        skipCoverage: mode === 'coverage_then_fix' && !revise,
         mismatch: mode === 'semantic_mismatch',
       }));
     },

@@ -172,7 +172,9 @@ export interface ManuscriptIssue {
   path: string;
   code: string;
   message: string;
-  source: 'program' | 'llm_audit';
+  source: 'program' | 'llm_audit' | 'llm_quality';
+  /** 品質レビューの重さ (major は再編集を頼み、残れば公開不可)。 */
+  severity?: 'major' | 'minor';
 }
 
 export type GenerationStatus =
@@ -188,7 +190,17 @@ export interface GenerationTrace {
   unresolved: ManuscriptIssue[];
   /** LLM に渡した入力の内訳 (原文を無言で切り捨てていないことの証跡)。 */
   inputCoverage: { facts: number; elithSections: { key: string; chars: number }[]; references: number };
+  /** 品質レビュー (LLM・章ごとの採点と指摘)。正確性・網羅性とは別に記録する。最後の 1 回分。 */
+  quality?: QualityReview | null;
+  /** 3 つの検証の最終結果 (件数)。 */
+  checks?: { accuracy: number; coverage: number; qualityMajor: number; qualityMinor: number };
   error?: string;
+}
+
+export interface QualityReview {
+  round: number;
+  chapters: { chapter: string; specificity: number; linkage: number; clarity: number; naturalness: number; comment: string }[];
+  findings: { path: string; code: string; severity: 'major' | 'minor'; message: string }[];
 }
 
 export interface ReportV2Document {
@@ -219,4 +231,6 @@ export interface ReportV2Document {
   draft: boolean;
   /** LLM が設計した写真・グラフ (`visuals.ts`)。無ければ紙面は従来の表示。 */
   visuals?: import('./visuals').ReportVisuals | null;
+  /** プログラムが選んだ章ごとの重要情報 (`brief.ts`)。タイル・所見の並びに使う。 */
+  brief?: import('./brief').ReportBrief;
 }
