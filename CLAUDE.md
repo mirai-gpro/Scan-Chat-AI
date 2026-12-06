@@ -1553,6 +1553,14 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
   正本 `docs/elith/AI疾病予防報告書V2_設計差分報告_20261205.md` §8.6。
 - 検証 `npm run verify:report-v2` (合成データ・108 件・退行注入 6 種)。試作 PDF は
   `npm run report-v2:render -- … --stub-llm` (**出力先はリポジトリ外のみ**・LLM 指定なしは紙面を出さない)。
+- **【2026-12-06 本番 Gemini で実測】合成データの検証生成は report-v2-worker の末尾** (`src/lib/report-v2/synthetic-run.ts`)。
+  実受領の処理待ちが無いときだけ、**コミット×モデルごとに 1 回** 本番の `GEMINI_API_KEY` で生成し
+  `report_v2_versions` に `source_key=synthetic:<commit>:<model>` で残す。結果は
+  `GET /api/report-v2/synthetic-latest` (`?format=html`) で読める (**合成行だけ**・鍵の入力不要)。
+  実測 (gemini-3.1-flash-lite・PROMPT 1.1): 生成→再編集×2→監査 = **60 秒・入力 76k/出力 23k トークン・約 $0.054**・
+  `complete_pending_approval`・**A4 20 ページ**。見本との差を埋めるため `validate.ts` に **`too_thin`**
+  (献立 35・運動 50・4 週間 90 字・食材 5 件の下限) を足したが、**公開は止めない** (`generate.ts` の
+  `ADVISORY_CODES`。再編集を 1 回だけ頼み、新たな問題が出たら前の原稿で進む)。**止めると実報告書が V1 表示へ落ちる。**
 - **未実装**: 実 LLM での品質・費用・時間の実測 / ジョブ/DB 永続化/管理プレビュー/承認・公開・V1 切替
   (V2 はまだどこにも公開されない)・見本 HTML の CSS/写真の取り込み・本番 PDF 方式 (S-3)・注意書きの承認。
 
