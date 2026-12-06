@@ -20,7 +20,7 @@ import type { ReportSource } from './source';
 import type { ElithSection, EvidenceBundle, EvidenceText, Manuscript, ManuscriptIssue, ReportV2Document } from './types';
 
 /** 改訂の版。上げると、まだこの版で改訂していない報告書がもう一度対象になる。 */
-export const CONTENT_REVISION = 'chapters-2026-12-07c';
+export const CONTENT_REVISION = 'chapters-2026-12-07d';
 export const REVISE_PROMPT_VERSION = 'report-v2-chapter-revise/1.0';
 
 const fieldsOf = (n: Node) => (n.t === 'obj' ? n.fields : {});
@@ -29,13 +29,14 @@ const TXT: Node = { t: 'text' };
 /** 改訂で書き直させる章 (形は SHAPE から取る = 二重管理しない)。 */
 const PART: Node = {
   t: 'obj', fields: {
+    actions: S.actions,
     actionsIntro: S.actionsIntro ?? TXT,
     diet: { t: 'obj', fields: { fourWeek: fieldsOf(S.diet).fourWeek } },
     exercise: { t: 'obj', fields: { activities: fieldsOf(S.exercise).activities } },
     trends: S.trends,
   },
 };
-const REWRITE_PREFIXES = ['actionsIntro', 'diet.fourWeek', 'exercise.activities', 'trends.commentary'];
+const REWRITE_PREFIXES = ['actions', 'actionsIntro', 'diet.fourWeek', 'exercise.activities', 'trends.commentary'];
 
 function partSchema(node: Node): unknown {
   switch (node.t) {
@@ -60,7 +61,8 @@ export const REVISE_SCHEMA = {
 
 export const SYSTEM_CHAPTER_REVISE = [
   'あなたは健康報告書の執筆者です。既に書いた原稿 (previous_manuscript) のうち、指定した章だけを書き直します。他の章は書き直しません。',
-  '■ chapters: 次の 4 か所を書き直して返す。',
+  '■ chapters: 次の 5 か所を書き直して返す。',
+  '  actions … 表紙の 5 つの行動。theme は前回と同じ順・同じ値。title は 14 字以内の短い行動名 (例の型:「食事を整える」「体を動かす」)。description は 1〜2 文・60 字以内で、その人の回答や検査値に結び付けた具体的な行動。tracking は 20 字以内で「何を記録するか」だけ (行動の説明と重ねない)。問診の回答を引くときは回答の語のまま。',
   '  actionsIntro … 表紙の「今月から始める 5 つの行動」の下に置く 2 文 (合計 80 字以内)。previous_manuscript.actions の 5 つに取り組む姿勢を短く伝える。数値を入れない。',
   '  diet.fourWeek … 4 件。各週 3〜4 文で、その週に取り組む具体的な行動、食事やメニューの例 (previous_manuscript.diet.menus から選んでよい)、週末の振り返り方を書く。文を「第1週」などの見出しで始めない (見出しは紙面が付ける)。',
   '  exercise.activities … 11 件。group と name は前回と同じでよい。description は 2〜3 文で、やり方、強さの目安 (「会話ができる程度」など言葉で)、注意点を書く。新しい回数・時間の数値を作らない。',
@@ -69,7 +71,7 @@ export const SYSTEM_CHAPTER_REVISE = [
   '  honorific … 読者自身の行動に尊敬語の受け身を使っている (「ウォーキングを行われている」→「ウォーキングを続けている」)。',
   '  homophone … 同音異義語の取り違え (姿勢の意味で「体制」と書いている、など)。',
   '  unit … 単位が facts の unit と違う (eGFR などは facts の表記どおりに)。',
-  '  answer_wording … 問診の回答の語 (量・単位・飲み物の種類) を変えたり別の語に置き換えたりしている。回答の語のまま書き直す。',
+  '  answer_wording … 問診の回答の語 (量・単位・飲み物の種類) を変えたり組み替えたりしている。回答の語のまま書き直す。例: 回答が「1合未満（ビール中瓶1本未満）」なのに「ビール1合未満」と書く (単位と飲み物を組み替えている) のは誤り。「1回1合未満（ビール中瓶1本未満）」のように回答の語で書く。facts の lifestyle の answer を必ず突き合わせる。',
   '  unsupported_claim … 入力 (facts・Elith 原文) に書かれていない事柄を断定している。入力で言えることだけに直す。',
   '  直すのは誤りの部分だけで、文の趣旨・長さ・根拠は変えない。',
   '■ 共通の規則: すべての文に evidence_ids (facts の fact_id か Elith 原文の el:…) を付け、入力に実在する ID だけを使う。文に書く数値・日付はその根拠に在るものだけ。range_vs_reference が high/low の値を基準内と書かない。診断の断定・治療の指示・受診時期の指定・恐怖をあおる言い方をしない。マークアップ・URL・箇条書き記号を入れない。1 文 240 字以内。',
@@ -100,8 +102,9 @@ export interface MergeResult { manuscript: Manuscript; changed: string[]; reject
 /** LLM の応答を前回原稿へ差し込む。**文は LLM が返したものをそのまま使う。** */
 export function mergeRevision(prev: Manuscript, raw: Raw, meta: TextMeta): MergeResult {
   const issues: ManuscriptIssue[] = [];
-  const part = readNode(PART, raw.chapters, '', meta, issues) as { actionsIntro: EvidenceText; diet: { fourWeek: EvidenceText[] }; exercise: { activities: Manuscript['exercise']['activities'] }; trends: Manuscript['trends'] };
+  const part = readNode(PART, raw.chapters, '', meta, issues) as { actions: Manuscript['actions']; actionsIntro: EvidenceText; diet: { fourWeek: EvidenceText[] }; exercise: { activities: Manuscript['exercise']['activities'] }; trends: Manuscript['trends'] };
   const m = structuredClone(prev) as Manuscript;
+  m.actions = part.actions;
   m.actionsIntro = part.actionsIntro;
   m.diet.fourWeek = part.diet.fourWeek;
   m.exercise.activities = part.exercise.activities;
@@ -149,6 +152,17 @@ export async function bundleFromDocument(doc: ReportV2Document, src: ReportSourc
 }
 
 const ADVISORY = new Set(['too_thin', 'too_dense']);
+/** 表紙の行動カードの長さ (見本の型: 見出しは短く、記録は説明と重ねない)。文は直さず問題として返す。 */
+export function checkActionLengths(m: Manuscript): ManuscriptIssue[] {
+  const out: ManuscriptIssue[] = [];
+  const len = (t: string) => [...t].length;
+  m.actions.forEach((a, i) => {
+    if (len(a.title.text) > 16) out.push({ path: `actions[${i}].title`, code: 'action_title_too_long', message: `14 字以内にする (現在 ${len(a.title.text)} 字)`, source: 'program' });
+    if (len(a.description.text) > 70) out.push({ path: `actions[${i}].description`, code: 'action_description_too_long', message: `60 字以内にする (現在 ${len(a.description.text)} 字)`, source: 'program' });
+    if (len(a.tracking.text) > 24) out.push({ path: `actions[${i}].tracking`, code: 'action_tracking_too_long', message: `20 字以内で記録する内容だけにする (現在 ${len(a.tracking.text)} 字)`, source: 'program' });
+  });
+  return out;
+}
 const inChanged = (changed: string[]) => (i: ManuscriptIssue) =>
   changed.some((p) => i.path === p || i.path.startsWith(p + '[') || i.path.startsWith(p + '.'))
   || (i.code === 'coverage_missing' && /^trends/.test(i.path));
@@ -205,7 +219,7 @@ export async function reviseChapters(doc: ReportV2Document, b: EvidenceBundle, l
     for (const f of Array.isArray(raw.wording_fixes) ? raw.wording_fixes as { problem?: unknown }[] : []) {
       const k = String(f.problem ?? 'other'); fixesByProblem[k] = (fixesByProblem[k] ?? 0) + 1;
     }
-    const all = [...merged.issues, ...validateManuscript(merged.manuscript, b), ...checkCoverage(merged.manuscript, brief)];
+    const all = [...merged.issues, ...validateManuscript(merged.manuscript, b), ...checkCoverage(merged.manuscript, brief), ...checkActionLengths(merged.manuscript)];
     const blocking = all.filter(inChanged(merged.changed)).filter((i) => !ADVISORY.has(i.code));
     rounds.push({ kind: 'revise_chapters', ok: blocking.length === 0, issues: blocking.length, ms: Date.now() - t0 });
     last = merged;
@@ -213,7 +227,7 @@ export async function reviseChapters(doc: ReportV2Document, b: EvidenceBundle, l
     extra = blocking; prev = merged.manuscript;
   }
   if (!last) return { manuscript: null, changed: [], rejectedFixes: [], unresolved: [], rounds, fixesByProblem };
-  const all = [...validateManuscript(last.manuscript, b), ...checkCoverage(last.manuscript, brief)].filter(inChanged(last.changed)).filter((i) => !ADVISORY.has(i.code));
+  const all = [...validateManuscript(last.manuscript, b), ...checkCoverage(last.manuscript, brief), ...checkActionLengths(last.manuscript)].filter(inChanged(last.changed)).filter((i) => !ADVISORY.has(i.code));
   return { manuscript: last.manuscript, changed: last.changed, rejectedFixes: last.rejectedFixes, unresolved: all, rounds, fixesByProblem };
 }
 

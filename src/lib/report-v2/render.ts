@@ -65,7 +65,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-07a';
+export const RENDER_VERSION = 'render-2026-12-07b';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -221,7 +221,8 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const hiCharts = charts('health_index').map((c) => ({ ...c, items: [...c.items].sort((a, b) => (prio.get(a.factId) ?? 50) - (prio.get(b.factId) ?? 50)) }));
     const hiHtml = hiCharts.map((c) => chartOne(c)).join('');
     pages.push(page(L.findingsEyebrow, L.findingsTitle, null,
-      `<div class="g2 finds">${main.map((c) => cardOf(c, false)).join('')}</div>${hiHtml ? `<div class="hi">${hiHtml}</div>` : ''}${supp.length ? `<div class="g2 finds supp">${supp.map((c) => cardOf(c, true)).join('')}</div>` : ''}${note(NOTICES.findings)}`,
+      // 補足は主要所見と同じ格子の後ろに小さく置く (主要が奇数のとき空いた枠を埋め、次のページへこぼさない)
+      `<div class="g2 finds">${main.map((c) => cardOf(c, false)).join('')}${supp.map((c) => cardOf(c, true)).join('')}</div>${hiHtml ? `<div class="hi">${hiHtml}</div>` : ''}${note(NOTICES.findings)}`,
       undefined, L.subFindings).replace('<section class="page">', '<section class="page findings">'));
   }
 
@@ -344,7 +345,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
  */
 const FIT_JS = `(function(){
 function fit(){var b=document.body,w=b.style.width;
-var mm=document.createElement('div');mm.style.height='269mm';b.appendChild(mm);var lim=mm.getBoundingClientRect().height-2;mm.style.height='296.5mm';var clim=mm.getBoundingClientRect().height;b.removeChild(mm);
+var mm=document.createElement('div');mm.style.height='269mm';b.appendChild(mm);var lim=mm.getBoundingClientRect().height-Math.round(mm.getBoundingClientRect().height*0.025);mm.style.height='296.5mm';var clim=mm.getBoundingClientRect().height;b.removeChild(mm);
 var ok=true,n=0;
 document.querySelectorAll('section.page').forEach(function(p){p.classList.remove('fit1','fit2','fit3');var cov=p.classList.contains('cover');
 b.style.width=cov?'210mm':'186mm';
@@ -414,7 +415,7 @@ h1 { font-size: 21pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0
 .cover-foot { position: absolute; left: 12mm; right: 12mm; bottom: 0; height: 14mm; display: flex; justify-content: space-between; align-items: center; font-size: 7.5pt; color: #8a8f8f; }
 .page.cover.fit1 .act { min-height: 34mm; } .page.cover.fit1 .band { margin-top: 3.5mm; } .page.cover.fit1 .eyebrow { margin-top: 3.5mm; }
 .page.cover.fit2 .act-b { padding-top: 3mm; padding-bottom: 2.5mm; } .page.cover.fit2 .acts { row-gap: 3mm; }
-.finds { margin-bottom: 2.5mm; } .finds.supp .find { padding: 2.2mm 3.2mm; } .finds.supp .find h3 { font-size: 9.5pt; } .finds.supp .find p { font-size: 8pt; line-height: 1.5; }
+.finds { margin-bottom: 2.5mm; } .find.supp { padding: 2.2mm 3.2mm; } .find.supp h3 { font-size: 9.5pt; } .find.supp p { font-size: 8pt; line-height: 1.5; }
 .hi .chart { margin-bottom: 2.5mm; }
 .page.findings.fit2 .find p { font-size: 8pt; line-height: 1.5; } .page.findings.fit2 .finds { gap: 2mm; }
 .page.findings.fit3 .find { padding: 2.2mm 3mm; } .page.findings.fit3 .find h3 { font-size: 9.5pt; margin-bottom: .8mm; padding-bottom: .8mm; } .page.findings.fit3 .find p { font-size: 7.8pt; line-height: 1.42; margin: .6mm 0; }
