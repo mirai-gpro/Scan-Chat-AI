@@ -28,12 +28,18 @@ export async function referencesFromSource(src: ReportSource, generation: string
 export interface RerenderResult { id: string; sourceKey: string; status: 'rerendered' | 'failed' | 'lost'; references?: number; refsFrom?: 'source' | 'kept'; error?: string }
 
 export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number }): Promise<RerenderResult[]> {
+  // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
   const { data, error } = await db.from('report_v2_versions')
-    .select('id,diagnostic_user_id,source_key,status,selected_generation,document,generation,updated_at')
+    .select('id,status,rv:document->>renderVersion')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
     .order('updated_at', { ascending: false }).limit(50);
   if (error || !Array.isArray(data)) return [];
-  const todo = (data as Row[]).filter((r) => r.document && r.document.renderVersion !== RENDER_VERSION).slice(0, opts.limit ?? 3);
+  const ids = (data as { id: string; rv: string | null }[]).filter((r) => r.rv !== RENDER_VERSION).slice(0, opts.limit ?? 3).map((r) => r.id);
+  const todo: Row[] = [];
+  for (const id of ids) {
+    const one = await db.from('report_v2_versions').select('id,diagnostic_user_id,source_key,status,selected_generation,document,generation,updated_at').eq('id', id).maybeSingle();
+    if (one.data?.document) todo.push(one.data as Row);
+  }
   const out: RerenderResult[] = [];
   for (const row of todo) {
     try {

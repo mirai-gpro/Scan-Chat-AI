@@ -54,7 +54,7 @@ function fakeDb(rows: Record<string, any>[]) {
       eq: (k: string, v: any) => { f.push((r) => r[k] === v); return q; }, not: (k: string) => { f.push((r) => r[k] != null); return q; }, like: (k: string, p: string) => { f.push((r) => like(String(r[k]), p)); return q; },
       in: (k: string, vs: any[]) => { f.push((r) => vs.includes(r[k])); return q; }, order: (_: string, o: { ascending: boolean }) => { desc = !o.ascending; return q; },
       limit: (n: number) => { lim = n; return q; }, maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
-      then: (res: any) => res({ data: run(), error: null }),
+      then: (res: any) => res({ data: run().map((r) => ({ ...r, rv: r.document?.renderVersion ?? null })), error: null }),
     };
     return q;
   } };
