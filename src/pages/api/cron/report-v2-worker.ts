@@ -7,6 +7,7 @@
 import type { APIRoute } from 'astro';
 import { getServerSupabase } from '../../../lib/supabase';
 import { runLiveReportV2 } from '../../../lib/report-v2/live-run';
+import { S3Source } from '../../../lib/report-v2/s3-source';
 
 export const prerender = false;
 export const config = { maxDuration: 800 };
@@ -41,6 +42,24 @@ export const GET: APIRoute = async ({request}) => {
   for (const row of (rows || []) as Row[]) {
     const gen = sourceGeneration(row.diagnostic_user_id,row.source_key);
     if (!gen) continue;
+    // A DB receipt row can lag behind Elith's newest S3 generation.
+    // Skip stale rows BEFORE calling Gemini, without charging tokens.
+    const objects = await new S3Source(row.diagnostic_user_id).list();
+    const generations = new Map<string, { count:number; hasReport:boolean }>();
+    for (const o of objects) {
+      if (o.side !== 'output') continue;
+      const m = /^date\/(\d{4}_\d{2}_\d{2})\/([^/]+)$/.exec(o.relativeKey);
+      if (!m) continue;
+      const entry = generations.get(m[1]) || {count:0,hasReport:false};
+      entry.count++;
+      if (m[2] === 'report_text.json') entry.hasReport = true;
+      generations.set(m[1],entry);
+    }
+    const latestS3 = [...generations.entries()]
+      .filter(([,entry])=> entry.hasReport && entry.count >= 2)
+      .map(([date])=>date).sort().at(-1);
+    if (latestS3 && latestS3 !== gen) continue;
+
     const {data: existing,error: seenErr} = await db.from('report_v2_versions')
       .select('status,attempt_count,started_at').eq('source_key',row.source_key).maybeSingle();
     if (seenErr) return json({ok:false,error:'v2_store_unavailable'},500);
