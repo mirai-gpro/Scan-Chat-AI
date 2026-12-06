@@ -8,6 +8,7 @@ import type { APIRoute } from 'astro';
 import { getServerSupabase } from '../../../lib/supabase';
 import { runLiveReportV2 } from '../../../lib/report-v2/live-run';
 import { S3Source } from '../../../lib/report-v2/s3-source';
+import { runSyntheticOnce } from '../../../lib/report-v2/synthetic-run';
 
 export const prerender = false;
 export const config = { maxDuration: 800 };
@@ -114,5 +115,7 @@ export const GET: APIRoute = async ({request}) => {
       return json({ok:false,status:'failed',error:msg},500);
     }
   }
-  return json({ok:true,status:'no_pending_generations'});
+  // 実受領の処理待ちが無いときだけ、合成データの検証生成をコミットごとに 1 回行う (実報告書を優先)。
+  const synthetic = await runSyntheticOnce(db).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }));
+  return json({ok:true,status:'no_pending_generations',synthetic});
 };
