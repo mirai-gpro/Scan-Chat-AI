@@ -100,6 +100,8 @@ async function main() {
     const codes = (text: string, ids?: string[]) => checkText('t', et(text, ids), ix).map((i) => i.code);
     ok(codes(`空腹時血糖は${hc.value}mg/dLでした`).length === 0, '⑧ 根拠どおりの数値は問題なし');
     ok(codes('空腹時血糖は130mg/dLでした').includes('number_not_in_evidence'), '⑧ 根拠に無い数値を検出');
+    ok(!codes('1ヶ月続け、週3回・1日2杯までにしましょう').includes('number_not_in_evidence'), '⑧ 助言の期間・回数は数値照合の対象外');
+    ok(codes('10年で発症率は25%です').includes('number_not_in_evidence'), '⑧ 年・% は引き続き照合する');
     ok(codes('食事は1200kcal以下に制限しましょう').includes('forbidden_expression'), '⑧ 栄養制限の創作を検出');
     ok(codes('HbA1cの確認を相談しましょう').length === 0, '⑧ HbA1c の 1 は数値扱いしない');
     ok(codes('糖尿病と診断されます').includes('forbidden_expression') && codes('今すぐ受診してください').includes('forbidden_expression'), '⑧ 診断の断定・受診時期の独断を検出');
