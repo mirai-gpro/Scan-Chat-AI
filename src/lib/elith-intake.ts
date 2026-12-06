@@ -189,6 +189,28 @@ export async function runElithIntake(
   const { folders } = groupByFolder(objects.map((o) => o.key));
   const already = await ingestedFolders(sb);
 
+  // S3 can contain old test/third-party UIDs that do not exist in app_users.
+  // diagnosis_results has a foreign key to app_users: retrying those forever
+  // produces 31 predictable DB failures every two minutes and delays new data.
+  // Treat unknown users as HOLDING (not ingested): if the user registers later,
+  // the next run will ingest all past generations without data loss.
+  const db = sb.schema('diagnosis') as unknown as Db;
+  const knownUsers = new Set<string>();
+  const candidates = [...new Set(
+    [...folders.entries()]
+      .filter(([folder, e]) => !already.has(folder) &&
+        (!opts.onlyClientId || e.clientId === opts.onlyClientId))
+      .map(([, e]) => e.clientId.toLowerCase()),
+  )];
+  // Query only UIDs present in S3, in bounded batches to avoid PostgREST limits.
+  for (let i = 0; i < candidates.length; i += 100) {
+    const { data, error } = await db.from('app_users')
+      .select('diagnostic_user_id')
+      .in('diagnostic_user_id', candidates.slice(i, i + 100));
+    if (error) throw new Error('registered_users_lookup_failed');
+    for (const user of data ?? []) knownUsers.add(String(user.diagnostic_user_id).toLowerCase());
+  }
+
   const items: IntakeItem[] = [];
   let ingestedThisRun = 0;
 
@@ -198,6 +220,11 @@ export async function runElithIntake(
     const base: IntakeItem = { clientId: e.clientId, date: e.date, folder, files: e.files, status: 'ready' };
 
     if (already.has(folder)) { items.push({ ...base, status: 'ingested' }); continue; }
+
+    if (!knownUsers.has(e.clientId.toLowerCase())) {
+      items.push({ ...base, status: 'holding', reason: 'diagnostic_user_not_registered' });
+      continue;
+    }
 
     // 【揃った判定】ファイル 1 つ = 先方の処理途中。**エラーにしない・次回また見る。**
     if (e.files.length < MIN_FILES_COMPLETE) {
