@@ -51,6 +51,19 @@ export const GET: APIRoute = async ({ request }) => {
     else if (r.counts.failed || r.counts.needs_review) {
       // **黙って落とさない。** 人が見る必要があるものはログに残す (件数だけ・PII は出さない)。
       console.error(`[elith-intake] 要確認 ${r.counts.needs_review} 件 / 失敗 ${r.counts.failed} 件`);
+      // Safe aggregate diagnostics: never print UID, folder path or raw DB error.
+      // Several old S3 test folders can fail repeatedly and obscure a new receipt.
+      const failureKinds: Record<string,number> = {};
+      for (const item of r.items.filter(i => i.status === 'failed')) {
+        const cause = String(item.result?.detail || item.reason || '');
+        const kind = /foreign key|referenced.*not present/i.test(cause) ? 'unknown_user_fk'
+          : /duplicate key|unique constraint/i.test(cause) ? 'duplicate'
+          : /not-null|null value/i.test(cause) ? 'required_column'
+          : /permission denied|row-level security/i.test(cause) ? 'db_permission'
+          : item.result?.error === 'db_failed' ? 'db_other' : 'other_failure';
+        failureKinds[kind] = (failureKinds[kind] || 0) + 1;
+      }
+      if (r.counts.failed) console.error('[elith-intake] failure kinds:', JSON.stringify(failureKinds));
     }
     return json(r, r.ok ? 200 : 503);
   } catch (e) {
