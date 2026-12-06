@@ -22,7 +22,7 @@ import { walkTexts } from '../../src/lib/report-v2/manuscript';
 import { renderReportV2 } from '../../src/lib/report-v2/render';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { L } from '../../src/lib/report-v2/labels';
-import { photosOnlyRetry, PHOTO_RETRY_COOLDOWN_MS } from '../../src/lib/report-v2/synthetic-run';
+import { fillMissingPhotos, probeDue, runImageProbe, statusAfterPhotos, PROBE_RETRY_MS } from '../../src/lib/report-v2/image-probe';
 import { NOTICE_STATUS, PREVIEW_BANNERS } from '../../src/lib/report-v2/notices';
 import type { EvidenceText } from '../../src/lib/report-v2/types';
 import { stubImageClient, stubTransport, type StubMode } from './stub-llm';
@@ -33,6 +33,28 @@ import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 
 let pass = 0; const fails: string[] = [];
 const ok = (cond: unknown, name: string) => { if (cond) pass++; else fails.push(name); };
+/** Supabase の query builder の最小の代役 (verify 用・メモリ上の行だけ)。 */
+function fakeDb(rows: Record<string, any>[]) {
+  return { from: () => {
+    const f: ((r: Record<string, any>) => boolean)[] = []; let patch: Record<string, any> | null = null; let ins: Record<string, any> | null = null; let desc = false; let lim = Infinity;
+    const run = () => {
+      if (ins) { const r = { id: `id${rows.length + 1}`, ...ins }; rows.push(r); return [r]; }
+      let m = rows.filter((r) => f.every((p) => p(r)));
+      if (patch) { m.forEach((r) => Object.assign(r, patch)); return m; }
+      m = [...m].sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)) * (desc ? -1 : 1));
+      return m.slice(0, lim);
+    };
+    const like = (v: string, p: string) => new RegExp('^' + p.split('%').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(v);
+    const q: any = {
+      select: () => q, insert: (o: any) => { ins = o; return q; }, update: (o: any) => { patch = o; return q; },
+      eq: (k: string, v: any) => { f.push((r) => r[k] === v); return q; }, like: (k: string, p: string) => { f.push((r) => like(String(r[k]), p)); return q; },
+      in: (k: string, vs: any[]) => { f.push((r) => vs.includes(r[k])); return q; }, order: (_: string, o: { ascending: boolean }) => { desc = !o.ascending; return q; },
+      limit: (n: number) => { lim = n; return q; }, maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
+      then: (res: any) => res({ data: run(), error: null }),
+    };
+    return q;
+  } };
+}
 
 const PINS: Partial<Record<CurrentFormat, string>> = {
   HealthCheckupData: '2025_12_25', HealthAgeData: '2025_12_25', Other: '2026_09_02',
@@ -324,13 +346,49 @@ async function main() {
         reportEntry.includes("REPORT_V2_PUBLIC_ENABLED") && reportEntry.includes("status','ready"),
         '⑬ 本番の V2 切替は明示フラグ＋ready の場合だけ、legacy=1 で V1 に戻せる');
       {
-        const now = Date.parse('2026-12-06T12:00:00Z'); const old = new Date(now - PHOTO_RETRY_COOLDOWN_MS - 1).toISOString();
-        const photo = { generation: { unresolved: [{ code: 'photos_missing' }] } };
-        ok(photosOnlyRetry({ status: 'needs_review', attempt_count: 1, completed_at: old, ...photo }, now), '⑰ 写真だけ欠けた回は間隔を空けて作り直す');
-        ok(!photosOnlyRetry({ status: 'needs_review', attempt_count: 1, completed_at: new Date(now - 60000).toISOString(), ...photo }, now), '⑰ 直後には作り直さない (連続リトライしない)');
-        ok(!photosOnlyRetry({ status: 'needs_review', attempt_count: 3, completed_at: old, ...photo }, now), '⑰ 3 回で打ち切る');
-        ok(!photosOnlyRetry({ status: 'needs_review', attempt_count: 1, completed_at: old, generation: { unresolved: [{ code: 'photos_missing' }, { code: 'coverage_missing' }] } }, now), '⑰ 文章の問題が残る回は作り直さない');
-        ok(!photosOnlyRetry({ status: 'ready', attempt_count: 1, completed_at: old, ...photo }, now), '⑰ 完成した回は作り直さない');
+        // ⑰ 画像は文章と切り離す: probe の間隔・429 の診断・写真だけの再生成 (発注者指示 2026-12-06)
+        const now = Date.parse('2026-12-06T12:00:00Z');
+        const g = { deployment: 'd1', key_source: 'GEMINI_API_KEY' };
+        ok(probeDue(null, 'd1', 'GEMINI_API_KEY', now), '⑰ probe は記録が無ければ 1 回行う');
+        ok(!probeDue({ status: 'ready', started_at: new Date(now - 864e5).toISOString(), generation: g }, 'd1', 'GEMINI_API_KEY', now), '⑰ 成功後は同じ配備で probe しない');
+        ok(!probeDue({ status: 'failed', started_at: new Date(now - 60000).toISOString(), generation: g }, 'd1', 'GEMINI_API_KEY', now), '⑰ 失敗直後は probe しない (連続リトライしない)');
+        ok(probeDue({ status: 'failed', started_at: new Date(now - PROBE_RETRY_MS).toISOString(), generation: g }, 'd1', 'GEMINI_API_KEY', now), '⑰ 失敗後 60 分で 1 回だけ再 probe');
+        ok(probeDue({ status: 'failed', started_at: new Date(now - 60000).toISOString(), generation: g }, 'd2', 'GEMINI_API_KEY', now)
+          && probeDue({ status: 'failed', started_at: new Date(now - 60000).toISOString(), generation: g }, 'd1', 'GEMINI_IMAGE_API_KEY', now), '⑰ 配備か鍵が変われば待たずに probe');
+        ok(statusAfterPhotos([{ code: 'too_thin' }]) === 'complete_pending_approval' && statusAfterPhotos([{ code: 'coverage_missing' }]) === 'needs_review', '⑰ 写真が揃えば助言だけの回は完成に戻る');
+
+        // 429 の診断: quotaId・Tier・プロジェクト番号を記録し、無料枠なら 1 回で止める
+        const realFetch = globalThis.fetch; let calls = 0;
+        globalThis.fetch = (async () => { calls++; return new Response(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'limit: 0 on Free Tier',
+          details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_input_token_count',
+            quotaId: 'GenerateContentInputTokensPerModelPerMinute-FreeTier', quotaDimensions: { model: 'gemini-3.1-flash-lite-image', location: 'global' } }] },
+            { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'RATE_LIMIT_EXCEEDED', metadata: { consumer: 'projects/123456789012', service: 'generativelanguage.googleapis.com' } }] } }), { status: 429 }); }) as typeof fetch;
+        const store: Record<string, any>[] = [];
+        const hadKey = process.env.GEMINI_API_KEY; process.env.GEMINI_API_KEY = 'k';
+        try {
+          const ic = geminiImageClient('k', ['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-image']);
+          const pr = await runImageProbe(fakeDb(store), ic);
+          const row = store.find((r) => String(r.source_key).startsWith('image-probe:'));
+          ok(pr.status === 'probe_failed' && row?.status === 'failed' && calls === 1, '⑰ 無料枠の 429 は 1 回で止め、probe を失敗として記録');
+          ok(row?.generation?.quota?.consumer_project === 'projects/123456789012' && row?.generation?.quota?.tier === 'free'
+            && row?.generation?.quota?.quota_id === 'GenerateContentInputTokensPerModelPerMinute-FreeTier', '⑰ 429 の quotaId・Tier・プロジェクト番号を記録');
+          ok(!JSON.stringify(row).includes('"k"') && !JSON.stringify(row).includes('x-goog-api-key'), '⑰ probe の記録に鍵を含めない');
+        } finally { globalThis.fetch = realFetch; if (hadKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = hadKey; }
+
+        // 写真だけの再生成: 文章は 1 文字も変えず、LLM も呼ばない
+        const noImg = await runReportV2(new MemorySource(buildSyntheticFiles()), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29',
+          pins: { HealthCheckupData: '2025_12_25', HealthAgeData: '2025_12_25', Other: '2026_09_02', GeneticTestResultData: '2026_10_05', LifestyleQuestionnaireData: '2026_10_05' },
+          displayName: 'x', synthetic: true, llm: stubTransport('ok'), visuals: { imageClient: { generate: async () => { throw new Error('429'); } } } });
+        const doc = noImg.document!;
+        const before = JSON.stringify(doc.manuscript);
+        ok(Object.keys(doc.visuals?.prompts ?? {}).length >= 11 && noImg.generation.status === 'needs_review', '⑰ 写真の指示文を保存し、欠けた回は完成扱いにしない');
+        const db2: Record<string, any>[] = [{ id: 'r1', diagnostic_user_id: SYN_UID, source_key: 'synthetic:x:m', status: 'needs_review', started_at: '2026-12-06T00:00:00Z', document: doc, generation: noImg.generation }];
+        const noLlm = { generate: async () => { throw new Error('must not call LLM'); } } as any;
+        const fr = await fillMissingPhotos(fakeDb(db2), { client: stubImageClient(), llm: noLlm });
+        const after = db2[0];
+        ok(fr.status === 'photos_filled' && after.status === 'ready' && Object.keys(after.document.visuals.images).length >= 11, '⑰ 欠けた写真だけを埋めて完成に戻す');
+        ok(JSON.stringify(after.document.manuscript) === before && after.html?.includes('data:image'), '⑰ 文章は変えずに HTML を組み直す');
+        ok((await fillMissingPhotos(fakeDb(db2), { client: stubImageClient(), llm: noLlm })).status === 'photos_complete', '⑰ 揃った回はもう生成しない');
       }
     }
   } finally {

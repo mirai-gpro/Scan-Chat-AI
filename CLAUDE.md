@@ -1567,6 +1567,12 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
   参考資料を含む 21 ページ / 画像は FreeTier の 429 で即停止。
 - **【2026-12-06 モデル採用】V2 は `gemini-3.5-flash` (品質優先・`REPORT_V2_DEFAULT_MODEL`)。** 比較と費用は設計差分報告 §10.5。
   flash-lite は eGFR の推移を逆向きに書いた (`checkTrendDirection` が検出)。写真は Free Tier の 429 で 0/11 = 未完成。
+- **【2026-12-06 画像は文章と切り離す・発注者指示】** `src/lib/report-v2/image-probe.ts`。
+  worker は ①画像 1 枚だけの probe (成功=モデル・API・時間・費用 / 429=quotaId・Tier・**鍵の属するプロジェクト番号**を記録・
+  失敗後 60 分空ける・配備か鍵が変われば即) → ②probe 成功後に**保存済み合成報告書の欠けた写真だけ**を生成して HTML を組み直す。
+  **文章の生成・再編集・監査はやり直さない**。写真の指示文は `document.visuals.prompts` に保存 (旧い回は指示文だけ 1 回 LLM に書かせる)。
+  **コミットごとの全面再生成は中止** (生成済みの合成報告書があれば再利用)。画像の鍵は `GEMINI_IMAGE_API_KEY` があればそれ、無ければ
+  `GEMINI_API_KEY` (文章用は変えない)。読み出し `GET /api/report-v2/synthetic-latest?probe=1` (`&format=html` で成功した 1 枚)。
 - **未実装**: 実 LLM での品質・費用・時間の実測 / ジョブ/DB 永続化/管理プレビュー/承認・公開・V1 切替
   (V2 はまだどこにも公開されない)・見本 HTML の CSS/写真の取り込み・本番 PDF 方式 (S-3)・注意書きの承認。
 

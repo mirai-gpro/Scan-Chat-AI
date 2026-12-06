@@ -7,6 +7,7 @@
 import { runReportV2 } from './pipeline';
 import { geminiImageClient, imageModels, listImageModels } from './visuals';
 import { geminiTransport, inputCoverage, REPORT_V2_DEFAULT_MODEL, type LlmCallRecord } from './llm';
+import { imageKey } from './image-probe';
 import { buildSyntheticFiles, MemorySource, SYN_UID } from './synthetic-fixture';
 
 const PINS = {
@@ -36,26 +37,20 @@ export async function runSyntheticOnce(db: any): Promise<Record<string, unknown>
   return { status: 'synthetic', runs: out };
 }
 
-/**
- * 写真だけが欠けて止まった回は、間隔を空けて (課金・割り当ての反映後に) 生成し直す。
- * 同じコミットでも最大 3 回まで (attempt_count)。文章の問題が残る回はやり直さない。
- */
-export const PHOTO_RETRY_COOLDOWN_MS = 30 * 60 * 1000;
-export function photosOnlyRetry(row: { status?: string; attempt_count?: number; completed_at?: string | null; generation?: { unresolved?: { code?: string }[] } | null }, now = Date.now()): boolean {
-  if (row.status !== 'needs_review' || (row.attempt_count || 0) >= 3) return false;
-  const u = row.generation?.unresolved ?? [];
-  if (!u.length || !u.every((i) => i.code === 'photos_missing')) return false;
-  return now - Date.parse(row.completed_at || '1970-01-01') >= PHOTO_RETRY_COOLDOWN_MS;
-}
-
 async function runSyntheticModel(db: any, apiKey: string, model: string): Promise<Record<string, unknown>> {
   const commit = (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 12);
   const sourceKey = `synthetic:${commit}:${model}`;
 
+  // 生成済みの報告書があれば、コミットが変わっても作り直さない (発注者指示 2026-12-06:
+  // コミットごとの全面再生成は中止。写真の欠けは image-probe.ts が写真だけを埋める)。
+  const { data: prior } = await db.from('report_v2_versions').select('source_key')
+    .eq('diagnostic_user_id', SYN_UID).like('source_key', `synthetic:%:${model}`).in('status', ['ready', 'needs_review', 'processing'])
+    .order('started_at', { ascending: false }).limit(1).maybeSingle();
+  if (prior && prior.source_key !== sourceKey) return { status: 'already_done', sourceKey: prior.source_key };
   const { data: existing, error: seenErr } = await db.from('report_v2_versions')
-    .select('status,attempt_count,started_at,completed_at,generation').eq('source_key', sourceKey).maybeSingle();
+    .select('status,attempt_count,started_at').eq('source_key', sourceKey).maybeSingle();
   if (seenErr) return { status: 'v2_store_unavailable' };
-  if (existing && ['ready', 'needs_review'].includes(existing.status) && !photosOnlyRetry(existing)) return { status: 'already_done', sourceKey };
+  if (existing && ['ready', 'needs_review'].includes(existing.status)) return { status: 'already_done', sourceKey };
   if (existing?.status === 'processing' && Date.now() - Date.parse(existing.started_at || '1970-01-01') < 20 * 60 * 1000) return { status: 'in_progress', sourceKey };
   const n = (existing?.attempt_count || 0) + 1;
   if (n > 3) return { status: 'gave_up', sourceKey };
@@ -74,7 +69,7 @@ async function runSyntheticModel(db: any, apiKey: string, model: string): Promis
     const llm = await geminiTransport(apiKey, model, (c) => calls.push(c));
     // 画像の権限・課金・割り当ての診断: この鍵で見える画像モデルを先に引き、候補に足す
     const visible = await listImageModels(apiKey);
-    const imageClient = geminiImageClient(apiKey, imageModels(Array.isArray(visible) ? visible.map((m) => m.name) : []));
+    const imageClient = geminiImageClient(imageKey()?.key ?? apiKey, imageModels(Array.isArray(visible) ? visible.map((m) => m.name) : []));
     const r = await runReportV2(new MemorySource(buildSyntheticFiles()), {
       uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
       displayName: '（合成データ）', synthetic: true, llm,

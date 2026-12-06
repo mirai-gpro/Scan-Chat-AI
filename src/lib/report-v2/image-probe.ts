@@ -1,0 +1,161 @@
+/**
+ * 画像生成の単独検証と、写真だけの再生成 (発注者指示 2026-12-06)。
+ *
+ * - 画像は文章と切り離して扱う。写真が欠けた報告書のために文章の生成・再編集・監査をやり直さない。
+ * - まず 1 枚だけ作る (probe)。成功したモデル・API・時間・費用、または 429 のときの
+ *   quotaId・適用 Tier・鍵の属するプロジェクト番号を記録する (鍵・本文は記録しない)。
+ * - probe が通るまで 11 枚の生成も報告書の再生成もしない。失敗後は 60 分空ける
+ *   (配備が変わった=鍵や課金設定を変えた可能性があるときだけ待たずに 1 回)。
+ * - probe が通ったら、保存済みの合成報告書の欠けた枠だけを作り、HTML を組み直す。
+ *
+ * 記録先: report_v2_versions の source_key=`image-probe:<時刻>` (合成 uid)。
+ *   成功行は status=ready で、生成した 1 枚を html に載せる (確認用・個人情報なし)。
+ * 読み出し: GET /api/report-v2/synthetic-latest?probe=1
+ */
+import { renderReportV2 } from './render';
+import { ADVISORY_CODES } from './generate';
+import { geminiTransport, REPORT_V2_DEFAULT_MODEL } from './llm';
+import { generatePhotos, geminiImageClient, imageModels, listImageModels, planImagePrompts, PHOTO_ASPECT,
+  type ImageClient, type ImageSlot, type PhotoPrompt } from './visuals';
+import { SYN_UID } from './synthetic-fixture';
+import type { ReportV2Document } from './types';
+
+export const PROBE_RETRY_MS = 60 * 60 * 1000;
+const PROBE_PROMPT = 'A bright Japanese breakfast table seen from above: grilled salmon, miso soup, rice and a small salad, on a light wood table.'
+  + ' Style: soft natural-light lifestyle photograph, warm beige and calm teal palette, no text, no logos, no faces.';
+
+/** 画像用の鍵: `GEMINI_IMAGE_API_KEY` があればそれ (課金プロジェクトで発行した画像専用鍵)、無ければ文章と同じ鍵。 */
+export function imageKey(): { key: string; source: 'GEMINI_IMAGE_API_KEY' | 'GEMINI_API_KEY' } | null {
+  const env = (k: string) => (import.meta as { env?: Record<string, string | undefined> }).env?.[k] || process.env[k];
+  const img = env('GEMINI_IMAGE_API_KEY');
+  if (img) return { key: img, source: 'GEMINI_IMAGE_API_KEY' };
+  const txt = env('GEMINI_API_KEY');
+  return txt ? { key: txt, source: 'GEMINI_API_KEY' } : null;
+}
+
+const deployment = () => String(process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 40);
+
+export interface ProbeRow { status?: string; started_at?: string | null; generation?: { deployment?: string; key_source?: string } | null }
+/** 次の probe をしてよいか。成功済みなら同じ配備ではもうしない。失敗後は 60 分空ける (配備か鍵が変われば即)。 */
+export function probeDue(last: ProbeRow | null, dep: string, keySource: string, now = Date.now()): boolean {
+  if (!last) return true;
+  if (last.generation?.deployment !== dep || last.generation?.key_source !== keySource) return true;
+  if (last.status === 'ready') return false;
+  if (last.status === 'processing') return now - Date.parse(last.started_at || '1970-01-01') > 10 * 60 * 1000;
+  return now - Date.parse(last.started_at || '1970-01-01') >= PROBE_RETRY_MS;
+}
+
+/** 1 枚だけ作る。結果を行に残し、成功したかを返す。 */
+export async function runImageProbe(db: any, client?: ImageClient & { attempts?: unknown[] }): Promise<Record<string, unknown>> {
+  const k = imageKey();
+  if (!k) return { status: 'gemini_not_configured' };
+  const dep = deployment();
+  const { data: last, error } = await db.from('report_v2_versions').select('status,started_at,generation')
+    .eq('diagnostic_user_id', SYN_UID).like('source_key', 'image-probe:%')
+    .order('started_at', { ascending: false }).limit(1).maybeSingle();
+  if (error) return { status: 'v2_store_unavailable' };
+  if (!probeDue(last, dep, k.source)) return { status: last?.status === 'ready' ? 'probe_ok' : 'probe_waiting', last_at: last?.started_at };
+
+  const start = new Date().toISOString();
+  const sourceKey = `image-probe:${start}`;
+  const claim = await db.from('report_v2_versions').insert({ diagnostic_user_id: SYN_UID, source_key: sourceKey, status: 'processing',
+    attempt_count: 1, started_at: start, generation: { deployment: dep, key_source: k.source } }).select('id').maybeSingle();
+  if (claim.error || !claim.data) return { status: 'lost_claim' };
+
+  const visible = client ? [] : await listImageModels(k.key);
+  const c = client ?? geminiImageClient(k.key, imageModels(Array.isArray(visible) ? visible.map((m) => m.name) : []));
+  const { images, records } = await generatePhotos(new Map([['diet' as ImageSlot, PROBE_PROMPT]]), c, 1);
+  const rec = records[0];
+  const attempts = (c as { attempts?: Record<string, unknown>[] }).attempts ?? [];
+  const last429 = [...attempts].reverse().find((a) => a.status === 429) as Record<string, unknown> | undefined;
+  const ok = !!images.diet;
+  const probe = {
+    deployment: dep, key_source: k.source, ok,
+    model: ok ? rec.model : null, api: ok ? rec.api : null, ms: rec?.ms ?? null, usd_estimate: ok ? rec.usdEstimate : 0,
+    // 429 の診断 (鍵・本文は含まない)。consumer_project は課金を有効にしたプロジェクトと照合するための番号。
+    quota: last429 ? { quota_id: last429.quotaId ?? null, quota_metric: last429.quotaMetric ?? null, quota_value: last429.quotaValue ?? null,
+      tier: last429.tier ?? null, consumer_project: last429.consumerProject ?? null, quota_dimensions: last429.quotaDimensions ?? null,
+      reason: last429.reason ?? null, message: last429.message ?? null } : null,
+    visible_models: Array.isArray(visible) ? visible.map((m) => m.name) : visible,
+    attempts,
+    error: ok ? null : rec?.error?.slice(0, 400) ?? null,
+  };
+  const now = new Date().toISOString();
+  await db.from('report_v2_versions').update({
+    status: ok ? 'ready' : 'failed', generation: probe, completed_at: now, updated_at: now,
+    html: ok ? `<!doctype html><meta charset="utf-8"><title>image probe</title><img src="${images.diet}" alt="probe">` : null,
+    document: ok ? { probe: true } : null, error: ok ? null : 'image_probe_failed',
+  }).eq('id', claim.data.id);
+  return { status: ok ? 'probe_ok' : 'probe_failed', sourceKey, model: probe.model, tier: probe.quota?.tier ?? null };
+}
+
+/** 写真の欠け以外に完成を止める問題が残っていなければ、承認待ち (完成) に戻す。 */
+export function statusAfterPhotos(unresolved: { code: string }[]): 'complete_pending_approval' | 'needs_review' {
+  return unresolved.some((i) => !ADVISORY_CODES.has(i.code)) ? 'needs_review' : 'complete_pending_approval';
+}
+
+/**
+ * 保存済みの合成報告書の、欠けた写真の枠だけを作って差し込む。文章・グラフ・検証結果には触れない。
+ * 指示文を保存していない旧い回は、原稿から写真の指示文だけを 1 回書かせる (文章は作り直さない)。
+ */
+export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; llm?: Parameters<typeof planImagePrompts>[1] } = {}): Promise<Record<string, unknown>> {
+  const { data: row, error } = await db.from('report_v2_versions').select('id,source_key,status,document,generation')
+    .eq('diagnostic_user_id', SYN_UID).like('source_key', 'synthetic:%').in('status', ['ready', 'needs_review'])
+    .order('started_at', { ascending: false }).limit(1).maybeSingle();
+  if (error) return { status: 'v2_store_unavailable' };
+  const doc = row?.document as ReportV2Document | null;
+  if (!row || !doc?.visuals) return { status: 'no_report' };
+  const filled = doc.visuals.images ?? {};
+  const prompts = doc.visuals.prompts ?? {};
+  const all = (doc.visuals.trace.missingPhotos?.length ? doc.visuals.trace.missingPhotos : Object.keys(prompts)) as ImageSlot[];
+  const missing = all.filter((s) => !filled[s]);
+  if (!missing.length) return { status: 'photos_complete', sourceKey: row.source_key };
+
+  const claim = await db.from('report_v2_versions').update({ status: 'processing', updated_at: new Date().toISOString() })
+    .eq('id', row.id).eq('status', row.status).select('id').maybeSingle();
+  if (claim.error || !claim.data) return { status: 'lost_claim' };
+  const t0 = Date.now();
+  try {
+    const k = imageKey();
+    if (!k && !opts.client) throw new Error('gemini_not_configured');
+    let planned = false;
+    if (missing.some((s) => !prompts[s])) {
+      const txt = (import.meta as { env?: Record<string, string | undefined> }).env?.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
+      const llm = opts.llm ?? await geminiTransport(txt, (row.generation as { model?: string } | null)?.model || REPORT_V2_DEFAULT_MODEL, () => {});
+      const p = await planImagePrompts(doc, llm);
+      for (const [s, v] of p) if (!prompts[s]) prompts[s] = { prompt: v, aspect: PHOTO_ASPECT[s] };
+      planned = true;
+    }
+    const jobs = new Map(missing.filter((s) => prompts[s]).map((s) => [s, prompts[s]!.prompt] as [ImageSlot, string]));
+    const visible = opts.client ? [] : await listImageModels(k!.key);
+    const client = opts.client ?? geminiImageClient(k!.key, imageModels(Array.isArray(visible) ? visible.map((m) => m.name) : []));
+    const { images, records } = await generatePhotos(jobs, client, 4);
+    doc.visuals.images = { ...filled, ...images };
+    doc.visuals.prompts = prompts as Partial<Record<ImageSlot, PhotoPrompt>>;
+    doc.visuals.trace.images.push(...records);
+    doc.visuals.trace.imageUsd = Math.round(doc.visuals.trace.images.reduce((s, r) => s + (r.ok ? r.usdEstimate ?? 0 : 0), 0) * 10000) / 10000;
+    const still = all.filter((s) => !doc.visuals!.images[s]);
+    doc.visuals.trace.missingPhotos = still;
+    const gen = doc.generation;
+    gen.unresolved = gen.unresolved.filter((i) => i.code !== 'photos_missing');
+    if (still.length) gen.unresolved.push({ path: 'visuals.images', code: 'photos_missing', source: 'program',
+      message: `${still.length} photo slot(s) have no generated image: ${still.join(', ')}` } as typeof gen.unresolved[number]);
+    gen.status = statusAfterPhotos(gen.unresolved);
+    const html = renderReportV2(doc, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
+    const status = gen.status === 'complete_pending_approval' ? 'ready' : 'needs_review';
+    const now = new Date().toISOString();
+    const fills = [...((row.generation as { photo_fills?: unknown[] } | null)?.photo_fills ?? []),
+      { at: now, key_source: k?.source ?? 'stub', planned_prompts: planned, requested: missing.length, generated: Object.keys(images).length,
+        ms: Date.now() - t0, usd_estimate: Math.round(records.reduce((s, r) => s + (r.ok ? r.usdEstimate ?? 0 : 0), 0) * 10000) / 10000,
+        models: [...new Set(records.filter((r) => r.ok).map((r) => `${r.model}/${r.api}`))],
+        errors: records.filter((r) => !r.ok).map((r) => `${r.slot}: ${String(r.error).slice(0, 160)}`).slice(0, 4) }];
+    await db.from('report_v2_versions').update({ status, html, document: doc,
+      generation: { ...(row.generation ?? {}), status: gen.status, unresolved: gen.unresolved, photo_fills: fills },
+      updated_at: now, error: null }).eq('id', row.id);
+    return { status: still.length ? 'photos_partial' : 'photos_filled', sourceKey: row.source_key, generated: Object.keys(images).length, missing: still };
+  } catch (e) {
+    await db.from('report_v2_versions').update({ status: row.status, updated_at: new Date().toISOString() }).eq('id', row.id);
+    return { status: 'photo_fill_failed', error: String(e instanceof Error ? e.message : e).slice(0, 160) };
+  }
+}
+

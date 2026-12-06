@@ -5,6 +5,7 @@
  *   GET /api/report-v2/synthetic-latest            … 状態・原稿・検証/監査履歴・呼び出し記録 (JSON)
  *   GET /api/report-v2/synthetic-latest?format=html … 紙面 HTML
  *   GET /api/report-v2/synthetic-latest?model=<id>  … そのモデルの最新 (モデル比較用・format=html と併用可)
+ *   GET /api/report-v2/synthetic-latest?probe=1 … 画像 1 枚の probe の履歴 (`&format=html` で成功した 1 枚を表示)
  *   GET /api/report-v2/synthetic-latest?live=1&days=7 … **実受領の生成の集計だけ** (件数・状態・写真/グラフの成否・時間・推定費用)。
  *     実利用者の uid・氏名・本文・数値・日時は返さない (サーバ内で数えるだけ)。
  */
@@ -17,6 +18,20 @@ export const prerender = false;
 export const GET: APIRoute = async ({ url }) => {
   const sb = getServerSupabase();
   if (!sb) return new Response('unavailable', { status: 503 });
+  if (url.searchParams.get('probe') === '1') {
+    // 画像 1 枚の probe の履歴 (成功のモデル・API・時間・費用 / 429 の quotaId・Tier・プロジェクト番号)。鍵は含まない。
+    const { data, error } = await (sb.schema('diagnosis') as any).from('report_v2_versions')
+      .select('source_key,status,generation,started_at,completed_at').eq('diagnostic_user_id', SYN_UID)
+      .like('source_key', 'image-probe:%').order('started_at', { ascending: false }).limit(10);
+    if (error) return new Response('lookup_failed', { status: 503 });
+    if (url.searchParams.get('format') === 'html') {
+      const { data: ok } = await (sb.schema('diagnosis') as any).from('report_v2_versions').select('html').eq('diagnostic_user_id', SYN_UID)
+        .like('source_key', 'image-probe:%').eq('status', 'ready').order('started_at', { ascending: false }).limit(1).maybeSingle();
+      if (!ok?.html) return new Response('no_successful_probe', { status: 404 });
+      return new Response(String(ok.html), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+    }
+    return new Response(JSON.stringify(data ?? []), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+  }
   if (url.searchParams.get('live') === '1') return liveSummary(sb, Number(url.searchParams.get('days') || 7));
   // ?model=gemini-3.5-flash でモデルごとの最新 (比較用)。英数字と . - だけ受ける
   const mq = url.searchParams.get('model') ?? '';

@@ -66,8 +66,12 @@ export interface VisualsTrace {
   /** 写真を予定したのに実画像が入らなかった枠 (SVG 等で代用しない)。 */
   missingPhotos?: string[];
 }
+/** 写真 1 枠の生成指示 (保存しておき、写真だけを後から作り直せるようにする)。 */
+export interface PhotoPrompt { prompt: string; aspect: '4:3' | '1:1' | '16:9' }
 export interface ReportVisuals {
   images: Partial<Record<ImageSlot, string>>;
+  /** 枠ごとの画像生成指示 (IMAGE_STYLE を足す前の LLM の文)。写真だけの再生成に使う。 */
+  prompts?: Partial<Record<ImageSlot, PhotoPrompt>>;
   charts: ChartSpec[];
   trace: VisualsTrace;
 }
@@ -231,10 +235,11 @@ function manuscriptBrief(doc: ReportV2Document) {
   };
 }
 
-const ASPECT: Record<ImageSlot, '4:3' | '1:1' | '16:9'> = {
+export const PHOTO_ASPECT: Record<ImageSlot, '4:3' | '1:1' | '16:9'> = {
   act_diet: '1:1', act_exercise: '1:1', act_sleep: '1:1', act_alcohol: '1:1', act_checkup: '16:9',
   diet: '16:9', food: '16:9', exercise: '16:9', sleep: '16:9', alcohol: '16:9', checkup: '16:9',
 };
+const ASPECT = PHOTO_ASPECT;
 const PX: Record<'4:3' | '1:1' | '16:9', [number, number]> = { '4:3': [640, 480], '1:1': [420, 420], '16:9': [800, 450] };
 const IMAGE_STYLE = ' Style: soft natural-light lifestyle photograph, warm beige and calm teal palette, clean minimal composition, no text, no letters, no numbers, no logos, no identifiable faces.';
 
@@ -311,47 +316,72 @@ export async function generateVisuals(doc: ReportV2Document, llm: LlmTransport, 
   charts.sort((a, b) => order.indexOf(a.slot) - order.indexOf(b.slot));
 
   // ── 写真 ──
-  const images: Partial<Record<ImageSlot, string>> = {};
   const prompts = new Map<ImageSlot, string>();
   for (const x of plan.images ?? []) if (x.slot && (IMAGE_SLOTS as readonly string[]).includes(x.slot) && x.prompt?.trim()) prompts.set(x.slot as ImageSlot, x.prompt.trim().slice(0, 900));
   const ti = Date.now();
-  if (opt.imageClient && prompts.size) {
-    const queue = [...prompts];
-    const worker = async () => {
-      for (let job = queue.shift(); job; job = queue.shift()) {
-        const [slot, prompt] = job;
-        const s = Date.now();
-        try {
-          const img = await opt.imageClient!.generate(prompt + IMAGE_STYLE, ASPECT[slot]);
-          const uri = await toDataUri(img.bytes, img.mime, PX[ASPECT[slot]]);
-          images[slot] = uri;
-          trace.images.push({ slot, model: img.model, api: img.api, ms: Date.now() - s, ok: true, bytes: img.bytes.length,
-            outBytes: uri.length, usdEstimate: IMAGE_USD[img.model] ?? null });
-        } catch (e) {
-          const err = e as Error & { model?: string; api?: ImageCallRecord['api'] };
-          trace.images.push({ slot, model: err.model ?? '', api: err.api ?? 'interactions', ms: Date.now() - s, ok: false, bytes: null, outBytes: null,
-            usdEstimate: null, error: String(err.message ?? e).slice(0, 1600) });
-        }
-      }
-    };
-    // 最初の 1 枚で使えるモデル・API を確かめてから並行にする (全滅する組み合わせで並行に叩かない)
-    const first = queue.splice(0, 1);
-    const rest = queue.splice(0);
-    queue.push(...first);
-    await worker();
-    if (trace.images.some((r) => r.ok)) {
-      queue.push(...rest);
-      await Promise.all(Array.from({ length: Math.max(1, opt.concurrency ?? 4) }, () => worker()));
-    } else {
-      for (const [slot] of rest) trace.images.push({ slot, model: '', api: 'interactions', ms: 0, ok: false, bytes: null, outBytes: null, usdEstimate: null, error: 'skipped: first image failed' });
-    }
-  }
+  const { images, records } = opt.imageClient && prompts.size
+    ? await generatePhotos(prompts, opt.imageClient, opt.concurrency ?? 4)
+    : { images: {} as Partial<Record<ImageSlot, string>>, records: [] as ImageCallRecord[] };
+  trace.images.push(...records);
   trace.imagesMs = Date.now() - ti;
   // 写真が作れなかった枠は空のまま返す。SVG イラスト等で代用しない (発注者指示 2026-12-06: 写真は必須)。
   // 欠けた枠は pipeline が `photos_missing` として未解決に積み、完成扱いにしない。
   trace.missingPhotos = [...prompts.keys()].filter((k) => !images[k]);
   trace.imageUsd = Math.round(trace.images.reduce((s, r) => s + (r.ok ? r.usdEstimate ?? 0 : 0), 0) * 10000) / 10000;
-  return { images, charts, trace };
+  const savedPrompts: Partial<Record<ImageSlot, PhotoPrompt>> = {};
+  for (const [k, v] of prompts) savedPrompts[k] = { prompt: v, aspect: ASPECT[k] };
+  return { images, prompts: savedPrompts, charts, trace };
+}
+
+/**
+ * 指示文の決まった枠だけ写真を作る (文章・グラフには触れない)。
+ * 最初の 1 枚で使えるモデル・API を確かめてから並行にする (全滅する組み合わせで並行に叩かない)。
+ */
+export async function generatePhotos(prompts: Map<ImageSlot, string>, client: ImageClient, concurrency = 4):
+  Promise<{ images: Partial<Record<ImageSlot, string>>; records: ImageCallRecord[] }> {
+  const images: Partial<Record<ImageSlot, string>> = {};
+  const records: ImageCallRecord[] = [];
+  const queue = [...prompts];
+  const worker = async () => {
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      const [slot, prompt] = job;
+      const s = Date.now();
+      try {
+        const img = await client.generate(prompt + IMAGE_STYLE, ASPECT[slot]);
+        const uri = await toDataUri(img.bytes, img.mime, PX[ASPECT[slot]]);
+        images[slot] = uri;
+        records.push({ slot, model: img.model, api: img.api, ms: Date.now() - s, ok: true, bytes: img.bytes.length,
+          outBytes: uri.length, usdEstimate: IMAGE_USD[img.model] ?? null });
+      } catch (e) {
+        const err = e as Error & { model?: string; api?: ImageCallRecord['api'] };
+        records.push({ slot, model: err.model ?? '', api: err.api ?? 'interactions', ms: Date.now() - s, ok: false, bytes: null, outBytes: null,
+          usdEstimate: null, error: String(err.message ?? e).slice(0, 1600) });
+      }
+    }
+  };
+  const rest = queue.splice(1);
+  await worker();
+  if (records.some((r) => r.ok)) {
+    queue.push(...rest);
+    await Promise.all(Array.from({ length: Math.max(1, concurrency) }, () => worker()));
+  } else {
+    for (const [slot] of rest) records.push({ slot, model: '', api: 'interactions', ms: 0, ok: false, bytes: null, outBytes: null, usdEstimate: null, error: 'skipped: first image failed' });
+  }
+  return { images, records };
+}
+
+/**
+ * 保存済みの原稿から写真の指示文だけを LLM に書かせる (指示文を保存していない旧い回の救済)。
+ * 原稿の文章・グラフは作り直さない。
+ */
+export async function planImagePrompts(doc: ReportV2Document, llm: LlmTransport): Promise<Map<ImageSlot, string>> {
+  const schema = { type: 'object', properties: { images: PLAN_SCHEMA.properties.images }, required: ['images'] };
+  const raw = await llm.generate(SYSTEM_PLAN, JSON.stringify({ task: 'image_prompts_only', input: { manuscript: manuscriptBrief(doc), image_slots: IMAGE_SLOTS },
+    rule: 'Return only the images array (one prompt per slot). Do not design charts.' }), schema);
+  const j = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, '')) as { images?: { slot?: string; prompt?: string }[] };
+  const out = new Map<ImageSlot, string>();
+  for (const x of j.images ?? []) if (x.slot && (IMAGE_SLOTS as readonly string[]).includes(x.slot) && x.prompt?.trim()) out.set(x.slot as ImageSlot, x.prompt.trim().slice(0, 900));
+  return out;
 }
 
 async function toDataUri(bytes: Uint8Array, mime: string, [w, h]: [number, number]): Promise<string> {
@@ -379,6 +409,11 @@ export function findImage(v: unknown, depth = 0): { data: string; mime: string }
 export interface ImageAttemptDiag {
   model: string; api: ImageCallRecord['api']; status: number | null; message: string;
   reason?: string; quotaMetric?: string; quotaId?: string; quotaValue?: string; consumer?: string; service?: string;
+  /** 鍵が属する Google Cloud プロジェクト (`projects/<番号>`)。番号は識別子であって秘密ではない。課金先との照合に使う。 */
+  consumerProject?: string;
+  /** quotaId から読んだ適用 Tier (`FreeTier` を含めば free)。 */
+  tier?: 'free' | 'paid' | 'unknown';
+  quotaDimensions?: Record<string, string>;
 }
 const maskDigits = (s: string) => s.replace(/\d{5,}/g, (m) => `…${m.slice(-4)}`);
 function diagnoseError(status: number, text: string): Omit<ImageAttemptDiag, 'model' | 'api'> {
@@ -389,15 +424,18 @@ function diagnoseError(status: number, text: string): Omit<ImageAttemptDiag, 'mo
     for (const x of j.error?.details ?? []) {
       const meta = (x.metadata ?? {}) as Record<string, string>;
       if (typeof x.reason === 'string') d.reason = x.reason;
-      if (meta.consumer) d.consumer = maskDigits(String(meta.consumer));
+      if (meta.consumer) { d.consumer = maskDigits(String(meta.consumer)); if (/^projects\/\d+$/.test(String(meta.consumer))) d.consumerProject = String(meta.consumer); }
       if (meta.service) d.service = String(meta.service);
       for (const v of (x.violations ?? []) as Record<string, unknown>[]) {
         if (typeof v.quotaMetric === 'string') d.quotaMetric = v.quotaMetric;
         if (typeof v.quotaId === 'string') d.quotaId = v.quotaId;
         if (v.quotaValue != null) d.quotaValue = String(v.quotaValue);
+        if (v.quotaDimensions && typeof v.quotaDimensions === 'object') d.quotaDimensions = Object.fromEntries(Object.entries(v.quotaDimensions as Record<string, unknown>).map(([k, x]) => [k, String(x).slice(0, 80)]));
       }
     }
   } catch { d.message = `HTTP ${status}`; }
+  if (d.quotaId) d.tier = /FreeTier/i.test(d.quotaId) ? 'free' : 'paid';
+  else if (status === 429) d.tier = 'unknown';
   return d;
 }
 
