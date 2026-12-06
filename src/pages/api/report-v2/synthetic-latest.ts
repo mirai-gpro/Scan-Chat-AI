@@ -4,6 +4,7 @@
  * 中身は合成 fixture と、それを材料に Gemini が書いた文章だけ (個人情報・鍵を含まない)。
  *   GET /api/report-v2/synthetic-latest            … 状態・原稿・検証/監査履歴・呼び出し記録 (JSON)
  *   GET /api/report-v2/synthetic-latest?format=html … 紙面 HTML
+ *   GET /api/report-v2/synthetic-latest?model=<id>  … そのモデルの最新 (モデル比較用・format=html と併用可)
  *   GET /api/report-v2/synthetic-latest?live=1&days=7 … **実受領の生成の集計だけ** (件数・状態・写真/グラフの成否・時間・推定費用)。
  *     実利用者の uid・氏名・本文・数値・日時は返さない (サーバ内で数えるだけ)。
  */
@@ -17,9 +18,12 @@ export const GET: APIRoute = async ({ url }) => {
   const sb = getServerSupabase();
   if (!sb) return new Response('unavailable', { status: 503 });
   if (url.searchParams.get('live') === '1') return liveSummary(sb, Number(url.searchParams.get('days') || 7));
+  // ?model=gemini-3.5-flash でモデルごとの最新 (比較用)。英数字と . - だけ受ける
+  const mq = url.searchParams.get('model') ?? '';
+  const model = /^[a-z0-9.\-]{3,60}$/.test(mq) ? mq : '';
   const { data, error } = await (sb.schema('diagnosis') as any).from('report_v2_versions')
     .select('source_key,status,html,document,generation,calls,timings,error,attempt_count,started_at,completed_at')
-    .eq('diagnostic_user_id', SYN_UID).like('source_key', 'synthetic:%')
+    .eq('diagnostic_user_id', SYN_UID).like('source_key', model ? `synthetic:%:${model}` : 'synthetic:%')
     .order('started_at', { ascending: false }).limit(1).maybeSingle();
   if (error) return new Response('lookup_failed', { status: 503 });
   if (!data) return new Response('not_found', { status: 404 });

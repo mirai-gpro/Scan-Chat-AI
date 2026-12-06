@@ -126,7 +126,7 @@ export const CHART_CSS = `
 
 .csub { grid-column: 2 / 4; margin-top: -1.2mm; font-size: 7.5pt; color: #7d8585; }
 .cr.hl .cl, .cr.hl .cv { color: #8a6a43; } .cs { width: 100%; height: 6.5mm; display: block; } .cr.axis .cs { height: 3.5mm; }
-.crs.range .cr { grid-template-columns: 30mm 1fr 34mm; } .crs.range .cv { font-size: 8pt; }
+.crs.range { grid-template-columns: 1fr 1fr; column-gap: 6mm; } .crs.range .cr { grid-template-columns: 24mm 1fr 26mm; } .crs.range .cv { font-size: 8pt; }
 .cline { width: 100%; height: auto; display: block; }
 .charts2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; margin-bottom: 3.5mm; }
 `;

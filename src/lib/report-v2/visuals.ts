@@ -411,6 +411,8 @@ export interface GeminiImageClient extends ImageClient { attempts: ImageAttemptD
 export function geminiImageClient(apiKey: string, models: string[], timeoutMs = 90_000): GeminiImageClient {
   const BASE = 'https://generativelanguage.googleapis.com/v1beta';
   let chosen: { model: string; api: ImageCallRecord['api'] } | null = null;
+  /** 無料枠で断られた記録 (以後は呼ばない)。 */
+  let freeTier = '';
   const attempts: ImageAttemptDiag[] = [];
   const post = async (url: string, body: unknown, extra: Record<string, string> = {}) => {
     const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), timeoutMs);
@@ -450,10 +452,20 @@ export function geminiImageClient(apiKey: string, models: string[], timeoutMs = 
         try { return await once(chosen.model, chosen.api, prompt, aspect); }
         catch (e) { record(chosen.model, chosen.api, e); throw Object.assign(e as Error, chosen); }
       }
+      if (freeTier) throw Object.assign(new Error(`image_quota_free_tier: ${freeTier}`), { model: models.join(','), api: 'interactions' as const });
       const errors: string[] = [];
       for (const model of models) for (const api of apisFor(model)) {
         try { const r = await once(model, api, prompt, aspect); chosen = { model, api }; return r; }
-        catch (e) { record(model, api, e); errors.push(`${model}/${api}: ${String((e as Error).message).slice(0, 160)}`); }
+        catch (e) {
+          record(model, api, e); errors.push(`${model}/${api}: ${String((e as Error).message).slice(0, 160)}`);
+          // 無料枠の割り当て (limit 0) で断られたら、課金が反映されていない鍵。他のモデルも同じ
+          // プロジェクトの無料枠なので、総当たりや連続リトライをせずにここで止める (発注者指示 2026-12-06)。
+          const d = (e as { diag?: { status?: number | null; quotaId?: string } }).diag;
+          if (d?.status === 429 && /FreeTier/i.test(d.quotaId ?? '')) {
+            freeTier = `${model}/${api} ${d.quotaId}`;
+            throw Object.assign(new Error(`image_quota_free_tier: ${freeTier}`), { model, api });
+          }
+        }
       }
       throw Object.assign(new Error(errors.join(' || ').slice(0, 1600)), { model: models.join(','), api: 'interactions' as const });
     },

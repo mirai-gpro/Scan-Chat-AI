@@ -14,10 +14,28 @@ const PINS = {
   GeneticTestResultData: '2026_10_05', LifestyleQuestionnaireData: '2026_10_05',
 } as const;
 
+/**
+ * 比較するモデル (発注者指示 2026-12-06: 同じ合成 JSON・同じ条件で比べて本番モデルを決める)。
+ * 1 回の worker 起動で 1 モデルだけ進める (関数の実行時間を分ける)。
+ */
+export const COMPARE_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash'] as const;
+
 export async function runSyntheticOnce(db: any): Promise<Record<string, unknown>> {
   const apiKey = import.meta.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY;
   if (!apiKey) return { status: 'gemini_not_configured' };
-  const model = import.meta.env.REPORT_V2_MODEL || process.env.REPORT_V2_MODEL || 'gemini-3.1-flash-lite';
+  const env = String(import.meta.env.REPORT_V2_MODELS || process.env.REPORT_V2_MODELS || '');
+  const models = env ? env.split(',').map((x) => x.trim()).filter(Boolean) : [...COMPARE_MODELS];
+  const out: Record<string, unknown>[] = [];
+  for (const model of models) {
+    const r = await runSyntheticModel(db, apiKey, model);
+    out.push(r);
+    // 処理した (or 処理中の) モデルがあればこの起動は終わり。済みのモデルは飛ばして次へ。
+    if (!['already_done', 'gave_up'].includes(String(r.status))) break;
+  }
+  return { status: 'synthetic', runs: out };
+}
+
+async function runSyntheticModel(db: any, apiKey: string, model: string): Promise<Record<string, unknown>> {
   const commit = (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 12);
   const sourceKey = `synthetic:${commit}:${model}`;
 

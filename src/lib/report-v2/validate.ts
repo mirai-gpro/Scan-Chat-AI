@@ -212,3 +212,28 @@ export function checkDensity(m: Manuscript): ManuscriptIssue[] {
   few('checkSheets.lifestyle', m.checkSheets.lifestyle, DENSITY.checkLifestyle, '生活管理のチェック項目');
   return out;
 }
+
+/**
+ * 網羅性 (2026-12-06・発注者指示「重要情報のカバー率を分けて検証」)。
+ * `brief.ts` がプログラムで決めた章ごとの必須項目 (`mustCover`) を、その章の文の根拠 ID が
+ * 1 つでも引いているかだけを見る。**文の良し悪しや数値の有無は見ない** (正確性は上の検査、
+ * 読みやすさは LLM の品質レビューが見る)。
+ */
+export function checkCoverage(m: Manuscript, br: import('./brief').ReportBrief): ManuscriptIssue[] {
+  const cited = new Map<string, Set<string>>();
+  for (const { path, t } of walkTexts(m)) {
+    const ch = path.split(/[.[]/)[0];
+    const s = cited.get(ch) ?? cited.set(ch, new Set()).get(ch)!;
+    for (const id of t.evidenceIds) s.add(id);
+  }
+  const fs = cited.get('findings') ?? cited.set('findings', new Set()).get('findings')!;
+  for (const c of m.findings) for (const id of c.factIds) fs.add(id);
+  const out: ManuscriptIssue[] = [];
+  for (const ch of br.chapters) {
+    const have = cited.get(ch.chapter) ?? new Set<string>();
+    const miss = ch.mustCover.filter((r) => !r.anyOf.some((id) => have.has(id)));
+    if (miss.length) out.push(p(ch.chapter, 'coverage_missing',
+      `この章で扱う重要項目に触れていません: ${miss.map((r) => `${r.label} [${r.anyOf.join(',')}]`).join(' / ')}。説明の中で扱い、その根拠 ID を evidence_ids に入れてください`));
+  }
+  return out;
+}
