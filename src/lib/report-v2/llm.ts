@@ -125,6 +125,22 @@ export interface LlmCallRecord {
   error?: string;
 }
 
+/** Google responseSchema can return 400 'too many states' for nested minItems/maxItems.
+ * Remove only these server-side generation constraints; parseManuscript and
+ * validateManuscript continue to enforce the original SHAPE exact counts.
+ */
+function schemaForGemini(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(schemaForGemini);
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(
+      Object.entries(v as Record<string, unknown>)
+        .filter(([k]) => k !== 'minItems' && k !== 'maxItems')
+        .map(([k, value]) => [k, schemaForGemini(value)]),
+    );
+  }
+  return v;
+}
+
 export async function geminiTransport(apiKey: string, model: string, onCall?: (r: LlmCallRecord) => void): Promise<LlmTransport> {
   const { callGemini, extractText } = await import('../gemini');
   return {
@@ -137,7 +153,7 @@ export async function geminiTransport(apiKey: string, model: string, onCall?: (r
         const res = await callGemini(apiKey, {
           systemInstruction: { parts: [{ text: system }] },
           contents: [{ role: 'user', parts: [{ text: user }] }],
-          generationConfig: { responseMimeType: 'application/json', responseSchema: schema, maxOutputTokens: 32768 },
+          generationConfig: { responseMimeType: 'application/json', responseSchema: schemaForGemini(schema), maxOutputTokens: 32768 },
         }, model);
         const u = res.usageMetadata ?? {};
         onCall?.({ task, ms: Date.now() - t0, ok: true,
