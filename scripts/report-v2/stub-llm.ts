@@ -116,6 +116,11 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
   // Stub-only repeated items are not part of production text generation.
   m.diet.menus.push(...m.diet.menus.slice(0, 8));
   m.exercise.activities.push(...m.exercise.activities.slice(0, 5));
+  // 見本の情報密度の下限 (validate.ts DENSITY) を満たす長さにする (スタブだけの補足文)。
+  const pad = (t: { text: string }, add: string) => { t.text += add; };
+  m.diet.menus.forEach((x) => pad(x.description, '主食・主菜・副菜をそろえる日の参考にしてください。'));
+  m.exercise.activities.forEach((x) => pad(x.description, 'その日の体調に合わせて無理のない範囲で続け、行った日はチェック欄に記録しておきましょう。'));
+  m.diet.fourWeek.forEach((x) => pad(x, 'できたことと難しかったことを週末に振り返り、翌週も続けたい工夫を一つ選んで記録しておきましょう。無理なく続けやすいことを何よりも優先してください。'));
   if (opt.unknown) m.summary.lead.evidence_ids = ['zz-999'];
   return m;
 }

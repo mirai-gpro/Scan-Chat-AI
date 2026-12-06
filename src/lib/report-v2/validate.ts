@@ -168,5 +168,31 @@ export function validateManuscript(m: Manuscript, b: EvidenceBundle): Manuscript
   });
   const missed = attention.filter((f) => !covered.has(f.factId));
   if (missed.length) out.push(p('findings', 'finding_not_covered', `基準範囲外の検査値が「気になる数値」に入っていません: ${missed.map((f) => `${f.name}(${f.factId})`).join('、')}`));
+  out.push(...checkDensity(m));
+  return out;
+}
+
+/**
+ * 見本 (A4 縦 20 ページ) と同等の情報量の下限。**指摘するだけで文章は直さない** (書き足すのは LLM の再編集)。
+ * 下限は見本の平均字数の 6〜7 割に置き、生成指示 (llm.ts) の目安より低くしてある。
+ */
+export const DENSITY = {
+  menuDescription: 35,
+  activityDescription: 50,
+  fourWeek: 90,
+  foodChoices: 5,
+} as const;
+
+export function checkDensity(m: Manuscript): ManuscriptIssue[] {
+  const out: ManuscriptIssue[] = [];
+  const len = (t: EvidenceText | undefined) => [...(t?.text ?? '')].length;
+  const short = (path: string, t: EvidenceText | undefined, min: number, what: string) => {
+    if (t && t.text && len(t) < min) out.push(p(path, 'too_thin', `${what}が ${len(t)} 文字です。見本と同等の具体性にするため ${min} 文字以上で書いてください`));
+  };
+  m.diet.menus.forEach((x, i) => short(`diet.menus[${i}].description`, x.description, DENSITY.menuDescription, '献立の説明'));
+  m.exercise.activities.forEach((x, i) => short(`exercise.activities[${i}].description`, x.description, DENSITY.activityDescription, '運動の説明'));
+  m.diet.fourWeek.forEach((x, i) => short(`diet.fourWeek[${i}]`, x, DENSITY.fourWeek, '4週間プランの週の説明'));
+  const fc = m.diet.foodChoices.filter((r) => r.text.text).length;
+  if (fc < DENSITY.foodChoices) out.push(p('diet.foodChoices', 'too_thin', `食材の選び方が ${fc} 件です。主食・主菜・副菜・飲み物・調理法の ${DENSITY.foodChoices} 件で書いてください`));
   return out;
 }
