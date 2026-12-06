@@ -488,6 +488,10 @@ async function main() {
       ok(!/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(run), '⑳ 対象 uid をコードに置かない (SHA-256 だけ)');
       ok(/mode: 'reproduce'/.test(run) && /allowRealPatientData: true/.test(run) && !/put\w*Object|DeleteObject|CopyObject/.test(run), '⑳ reproduce は固定世代・実データ許可は worker 内だけ・S3 は読み取りのみ');
       ok(/source_key', 'reproduce:%'/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/image-probe.ts'), 'utf8')), '⑳ 写真の欠けは reproduce の行も埋める');
+      const pf = readFileSync(join(process.cwd(), 'src/lib/report-v2/gemini-preflight.ts'), 'utf8');
+      const wk = readFileSync(join(process.cwd(), 'src/pages/api/cron/report-v2-worker.ts'), 'utf8');
+      ok(/gate\.ok\s*\n?\s*\?\s*await runReproduceOnce/.test(wk), '⑳ 実データ生成は Gemini の事前確認が 200 のときだけ走る');
+      ok(!/S3Source|buildInventory|diagnosis_results|display_name/.test(pf) && /sha256_16/.test(pf) && !/key:\s*key\b/.test(pf), '⑳ 事前確認は患者データを使わず、キー本体を記録しない (指紋だけ)');
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });

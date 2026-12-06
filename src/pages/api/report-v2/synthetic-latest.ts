@@ -32,6 +32,13 @@ export const GET: APIRoute = async ({ url }) => {
     }
     return new Response(JSON.stringify(data ?? []), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   }
+  if (url.searchParams.get('preflight') === '1') {
+    // 本番 Gemini キーの事前確認の記録 (キーの指紋・プロジェクト番号・モデル・HTTP 状態・quota。キー本体と患者データは含まない)
+    const { data, error } = await (sb.schema('diagnosis') as any).from('report_v2_versions').select('generation')
+      .eq('diagnostic_user_id', SYN_UID).like('source_key', 'gemini-preflight:%').order('started_at', { ascending: false }).limit(10);
+    if (error) return new Response('lookup_failed', { status: 503 });
+    return new Response(JSON.stringify((data ?? []).map((r: { generation: unknown }) => r.generation)), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+  }
   if (url.searchParams.get('reproduce') === '1') return reproduceSummary(sb);
   if (url.searchParams.get('live') === '1') return liveSummary(sb, Number(url.searchParams.get('days') || 7));
   // ?model=gemini-3.5-flash でモデルごとの最新 (比較用)。英数字と . - だけ受ける
