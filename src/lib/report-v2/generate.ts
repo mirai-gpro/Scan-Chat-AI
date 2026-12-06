@@ -23,7 +23,7 @@ import type { EvidenceBundle, GenerationTrace, Manuscript, ManuscriptIssue } fro
 // weakening the validator or silently mutating customer-facing prose.
 export const MAX_REVISIONS = 3;
 /** 公開を止めない指摘 (情報量の目安)。再編集は頼むが、残っても needs_review にしない。 */
-export const ADVISORY_CODES: ReadonlySet<string> = new Set(['too_thin']);
+export const ADVISORY_CODES: ReadonlySet<string> = new Set(['too_thin', 'too_dense']);
 const isBlocking = (i: ManuscriptIssue) => !ADVISORY_CODES.has(i.code);
 
 export interface GenerateOptions {
