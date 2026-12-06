@@ -25,6 +25,8 @@ export const MAX_REVISIONS = 3;
 /** 公開を止めない指摘 (情報量の目安)。再編集は頼むが、残っても needs_review にしない。 */
 export const ADVISORY_CODES: ReadonlySet<string> = new Set(['too_thin', 'too_dense']);
 const isBlocking = (i: ManuscriptIssue) => !ADVISORY_CODES.has(i.code);
+/** 再編集で文章が短くなる (見本より薄くなる) のを防ぐ指示。本番 run 9 で献立・運動・4 週間が再編集のたびに短くなった。 */
+const KEEP_LENGTH = 'Do NOT shorten, summarize or drop any existing text, list item or array element. Every description must stay at least as long and as specific as in previous_manuscript.';
 
 export interface GenerateOptions {
   allowRealPatientData?: boolean;
@@ -114,9 +116,10 @@ export async function generateManuscript(
           task: 'revise', input, previous_manuscript: toRaw(cur.manuscript),
           issues: issues.map(({ path, code, message }) => ({ path, code, message })),
           valid_evidence_ids: [...b.facts.map(f => f.factId), ...b.elithSections.map(e => 'el:' + e.key)],
-          revision_rule: 'Only add concrete detail to the listed items. Keep every other part unchanged. Use only EXISTING evidence ids.',
+          revision_rule: KEEP_LENGTH + ' Only add concrete detail to the listed items so they reach the requested length or count. Keep every other part unchanged. Use only EXISTING evidence ids.',
         }));
-        if (next && !next.issues.some(isBlocking)) cur = next;
+        // 情報量が減った再編集は採らない (薄くなった原稿で上書きしない)。
+        if (next && !next.issues.some(isBlocking) && next.issues.length < issues.length) cur = next;
         continue;
       }
       issues = [];
@@ -146,7 +149,7 @@ export async function generateManuscript(
         ...b.facts.map(f => f.factId),
         ...b.elithSections.map(e => 'el:' + e.key),
       ],
-      revision_rule: 'Replace every invalid evidence_id with an EXISTING suitable fact_id or elith evidence_id from valid_evidence_ids. Never invent new identifiers and do not remove valid content.',
+      revision_rule: KEEP_LENGTH + ' Replace every invalid evidence_id with an EXISTING suitable fact_id or elith evidence_id from valid_evidence_ids. Never invent new identifiers and do not remove valid content. For too_thin items, add concrete detail until they reach the requested length or count.',
 
     }));
     if (!next) {
