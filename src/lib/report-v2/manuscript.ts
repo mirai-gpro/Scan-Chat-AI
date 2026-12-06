@@ -36,7 +36,7 @@ export const SHAPE: Node = obj({
     staple: TXT, main: TXT, side: TXT,
     weekly: list(TXT, 4, 4),
     foodChoices: list(obj({ category: TXT, text: TXT }), 4, 8),
-    menus: list(obj({ category: TXT, name: TXT, description: TXT }), 8, 18),
+    menus: list(obj({ category: TXT, name: TXT, description: TXT }), 18, 18),
     fourWeek: list(TXT, 4, 4),
     convenience: list(TXT, 2, 5),
   }),
@@ -46,7 +46,7 @@ export const SHAPE: Node = obj({
   trends: obj({ commentary: list(TXT, 0, 6) }),
   exercise: obj({
     lead: TXT, good: list(TXT, 1, 4), improve: list(TXT, 1, 4),
-    activities: list(obj({ group: TXT, name: TXT, description: TXT }), 6, 12),
+    activities: list(obj({ group: TXT, name: TXT, description: TXT }), 11, 11),
   }),
   sleep: obj({ lead: TXT, keep: list(TXT, 1, 4), improve: list(TXT, 1, 4) }),
   alcoholSmoking: obj({ commentary: TXT, actions: list(TXT, 2, 5) }),
