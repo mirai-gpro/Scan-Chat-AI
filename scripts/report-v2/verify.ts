@@ -466,6 +466,29 @@ async function main() {
       ok((await rerenderStored(fakeDb(rows), { sourceFor: async () => new MemorySource(files) })).length === 0, '⑲ 作り直し済みの行は繰り返さない');
       ok((await referencesFromSource(new MemorySource(files), '../x')) === null, '⑲ 世代の形でなければ読まない');
     }
+    {
+      // ⑳ 実データの見本再現 (reproduce-run / reproduce-compare): 指摘は列挙だけ・分類つき・集計口は本文を出さない
+      const { compareReproduce } = await import('../../src/lib/report-v2/reproduce-compare');
+      const src = new MemorySource(buildSyntheticFiles());
+      const r = await runReportV2(src, { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: {}, displayName: 'x', synthetic: true, llm: stubTransport('ok') });
+      const refText = JSON.parse(new TextDecoder().decode(await src.read('output', 'date/2026_11_29/report_text.json'))).references?.text ?? null;
+      const doc = structuredClone(r.document!) as any;
+      const base = compareReproduce(r.bundle, doc, r.html!, refText);
+      ok(base.references.source === 11 && base.references.missingInDocument.length === 0 && base.references.missingOnPage.length === 0, '⑳ 参考資料: 受領原文 11 件が文書と紙面にそろう');
+      doc.manuscript.summary.lead.text = doc.manuscript.summary.lead.text + '数値は987.6です。上上回っています。前回より増加しています。';
+      const c2 = compareReproduce(r.bundle, doc, r.html!, refText);
+      ok(c2.findings.some((f) => f.code === 'number_not_in_source' && f.detail === '987.6' && f.category === 'llm_added'), '⑳ 原文・事実に無い数値を llm_added として拾う');
+      ok(c2.findings.some((f) => f.code === 'possible_typo' && f.detail === '上上' && f.category === 'llm_added'), '⑳ 原文に無い重ね字を llm_added として拾う');
+      ok(c2.findings.some((f) => f.code === 'missing_on_page' && f.category === 'layout'), '⑳ 原稿にあって紙面に無い文を layout として拾う');
+      ok(JSON.stringify(doc.manuscript.summary.lead.text).includes('987.6'), '⑳ 突き合わせは原稿を書き換えない');
+      const ep = readFileSync(join(process.cwd(), 'src/pages/api/report-v2/synthetic-latest.ts'), 'utf8');
+      const fn = ep.slice(ep.indexOf('async function reproduceSummary'));
+      ok(!/findings|excerpt|\.html\b|manifest:\s*meta|relativeKey|diagnostic_user_id/.test(fn), '⑳ 公開の集計口は抜粋・本文・uid・キーを返さない');
+      const run = readFileSync(join(process.cwd(), 'src/lib/report-v2/reproduce-run.ts'), 'utf8');
+      ok(!/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(run), '⑳ 対象 uid をコードに置かない (SHA-256 だけ)');
+      ok(/mode: 'reproduce'/.test(run) && /allowRealPatientData: true/.test(run) && !/put\w*Object|DeleteObject|CopyObject/.test(run), '⑳ reproduce は固定世代・実データ許可は worker 内だけ・S3 は読み取りのみ');
+      ok(/source_key', 'reproduce:%'/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/image-probe.ts'), 'utf8')), '⑳ 写真の欠けは reproduce の行も埋める');
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

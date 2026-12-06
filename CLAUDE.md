@@ -1581,6 +1581,14 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
   (`build-fonts.py` で CFF→TrueType 変換 = PDF に CID フォントで埋まる)。改ページは書体の読み込み後に計算し、PDF 化は `__reportReady` と
   `data-fonts=ready` を確かめてから。参考資料は選定世代の `references.text` をプログラムだけで全件 (別行の「公式参照URL」も)。
   保存済みの報告書は `rerender.ts` が組版だけ作り直す (文章・写真・グラフは再生成しない)。設計差分報告 §10.8。
+- **【2026-12-06 実データの見本再現・発注者指示】** `reproduce-run.ts` が worker から**コミットごとに 1 回**、
+  固定した 1 人・受領世代 2026_11_29 を `mode:'reproduce'` で生成し `source_key=reproduce:<commit>:output/user/<uid>/date/<gen>/` に保存
+  (既存行・旧報告書は触らない)。**pins はフォルダ日付の一致で決めない** = S3 LastModified (受領より前)・受領値との中身一致・納品台帳の 3 つを残し、
+  時刻と中身が一致しない format は `input_link_unproven`、受領後の納品が過去分に入れば `post_receipt_input_used` (どちらも要確認・外さない)。
+  A (Elith 原文)/B (Gemini 原稿)/C (紙面) の突き合わせは `reproduce-compare.ts` (決定論・直さず列挙・分類 `elith_source`/`llm_added`/`layout`/`review`)。
+  抜粋つきの結果は**管理者だけ** `/report-v2?run=reproduce&view=compare`、紙面は `/report-v2?run=reproduce`。
+  公開の `GET /api/report-v2/synthetic-latest?reproduce=1` は**件数とコードだけ** (uid・本文・抜粋・日付を返さない)。
+  **実データを作業端末へ持ち出す口 (暗号化しても) は作らない** (2026-12-06 に作りかけて差し止め)。
 - **未実装**: 実 LLM での品質・費用・時間の実測 / ジョブ/DB 永続化/管理プレビュー/承認・公開・V1 切替
   (V2 はまだどこにも公開されない)・見本 HTML の CSS/写真の取り込み・本番 PDF 方式 (S-3)・注意書きの承認。
 
