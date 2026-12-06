@@ -19,6 +19,10 @@
     {
       "path": "/api/cron/report-v2-worker",
       "schedule": "1-59/2 * * * *"
+    },
+    {
+      "path": "/api/cron/report-v2-synthetic",
+      "schedule": "*/3 * * * *"
     }
   ]
 }
