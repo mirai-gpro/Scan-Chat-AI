@@ -6,7 +6,7 @@
  */
 export const L = {
   reportTitle: 'AI疾病予防報告書',
-  poweredBy: 'Powered by Welltect AI',
+  poweredBy: 'Powered by Welltect AI Health Analysis',
   brandline: 'WELLTECT / HEALTH REPORT',
   subtitle: '検査結果と生活習慣から導く、これからの行動プラン',
   honorific: '様',

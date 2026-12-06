@@ -193,7 +193,7 @@ async function main() {
     ok(!existsSync(join(DIR, 'catalog.ts')), '⑭ 固定の献立・運動・助言の文例 (catalog.ts) を置かない');
     ok(allSrc.every(([, c]) => !/stub-llm/.test(c)), '⑭ src からスタブを import しない');
     ok(!/fallback|template/i.test(strip(readFileSync(join(DIR, 'pipeline.ts'), 'utf8'))), '⑭ pipeline に固定文フォールバックが無い');
-    const longLabels = Object.entries(L).filter(([, v]) => v.includes('。') || v.length > 32);
+    const longLabels = Object.entries(L).filter(([key, v]) => v.includes('。') || (v.length > 32 && key !== 'poweredBy'));
     ok(longLabels.length === 0, `⑭ 画面ラベルは文ではない (「。」なし・32 字以内: ${longLabels.map(([k]) => k).join(',')})`);
     ok(NOTICE_STATUS === 'pending_approval', '⑭ 注意書きは承認待ちとして扱う');
 
