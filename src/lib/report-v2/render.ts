@@ -330,8 +330,8 @@ h1 { font-size: 21pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0
 span.track { height: 5mm; background: #e4ecea; border-radius: 6px; overflow: hidden; } span.track.sm { height: 4mm; }
 .fill { display: block; height: 100%; background: linear-gradient(90deg,#2a7c80,#a8835a); border-radius: 6px; }
 .bar-sub { margin: 1mm 0 3mm 33mm; font-size: 7.5pt; color: #7d8585; }
-.find { position: relative; } .badge { position: absolute; right: 4mm; top: 4mm; background: #a8835a; color: #fff; border-radius: 10px; padding: .5mm 3mm; font-size: 7.5pt; }
-.fv { font-weight: 700; font-size: 10.5pt; margin: 0; } .next { background: #eef2f1; border-radius: 6px; padding: 2mm 3mm; margin: 2mm 0 0; font-size: 8.5pt; }
+.find { position: relative; padding: 3.2mm 4mm; } .find h3 { margin-bottom: 1.2mm; padding-bottom: 1.2mm; } .find p { margin: 1mm 0; } .badge { position: absolute; right: 4mm; top: 4mm; background: #a8835a; color: #fff; border-radius: 10px; padding: .5mm 3mm; font-size: 7.5pt; }
+.fv { font-weight: 700; font-size: 10.5pt; margin: 0; } .next { background: #eef2f1; border-radius: 6px; padding: 1.6mm 3mm; margin: 1.5mm 0 0; font-size: 8.5pt; }
 .trend .tr { display: grid; grid-template-columns: 20mm 1fr 22mm; gap: 2mm; align-items: center; margin: 2mm 0; } .trend b { text-align: right; }
 .rows .row { display: grid; grid-template-columns: 10mm 22mm 1fr; gap: 3mm; background: #fff; border: 1px solid #e3dfd6; border-radius: 8px; padding: 2.2mm 3mm; margin-bottom: 1.6mm; }
 .rows .row:has(> b.teal:first-child) { grid-template-columns: 22mm 1fr; }
