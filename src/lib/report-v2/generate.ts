@@ -19,7 +19,9 @@ import {
 } from './llm';
 import type { EvidenceBundle, GenerationTrace, Manuscript, ManuscriptIssue } from './types';
 
-export const MAX_REVISIONS = 2;
+// One additional revision lets Gemini repair a stray evidence ID without
+// weakening the validator or silently mutating customer-facing prose.
+export const MAX_REVISIONS = 3;
 
 export interface GenerateOptions {
   allowRealPatientData?: boolean;
@@ -120,6 +122,12 @@ export async function generateManuscript(
     const next = await call(round, 'revise', JSON.stringify({
       task: 'revise', input, previous_manuscript: toRaw(cur.manuscript),
       issues: issues.map(({ path, code, message }) => ({ path, code, message })),
+      valid_evidence_ids: [
+        ...b.facts.map(f => f.factId),
+        ...b.elithSections.map(e => 'el:' + e.key),
+      ],
+      revision_rule: 'Replace every invalid evidence_id with an EXISTING suitable fact_id or elith evidence_id from valid_evidence_ids. Never invent new identifiers and do not remove valid content.',
+
     }));
     if (!next) {
       // 再編集が応答しなかった: 直前の原稿と未解決を残して要確認 (原稿は書き換えない)
