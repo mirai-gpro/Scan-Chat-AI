@@ -279,9 +279,18 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
 
   const footer = `${L.footer}${doc.draft ? L.footerDraft : ''}`;
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(L.reportTitle)}</title>
-<style>${CSS.replace('__FOOTER__', footer.replace(/["\\]/g, ''))}${CHART_CSS}</style></head><body>${pages.join('\n')}</body></html>`;
+<style>${CSS.replace('__FOOTER__', footer.replace(/["\\]/g, ''))}${CHART_CSS}</style></head><body>${pages.join('\n')}<script>${FIT_JS}</script></body></html>`;
 }
 
+
+/**
+ * 1 枚に収まらないページだけ、余白を段階的に詰める (文字の大きさは変えない・情報は削らない)。
+ * A4 の本文領域 186mm × 269mm で測る。2 段階詰めても溢れるページはそのまま (次ページへ流れる)。
+ */
+const FIT_JS = `(function(){var b=document.body,w=b.style.width;b.style.width='186mm';
+var mm=document.createElement('div');mm.style.height='269mm';b.appendChild(mm);var lim=mm.getBoundingClientRect().height-2;b.removeChild(mm);
+document.querySelectorAll('section.page').forEach(function(p){['fit1','fit2'].forEach(function(c){if(p.getBoundingClientRect().height>lim)p.classList.add(c);});});
+b.style.width=w;})();`;
 
 const CSS = `
 @page { size: A4; margin: 14mm 12mm 14mm; background: #f5f3ee;
@@ -298,6 +307,9 @@ h1 { font-size: 21pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0
 .logos { display: flex; align-items: flex-end; gap: 6mm; } .lg1 { height: 13mm; } .lg1.big { height: 16mm; } .lg2 { height: 7mm; }
 .eyebrow { color: #a8835a; letter-spacing: .12em; font-size: 7.5pt; font-weight: 700; margin: 4mm 0 0; }
 .sub-l { color: #7d8585; font-size: 8.5pt; margin: 0 0 4mm; }
+.page.fit1 .ph { margin-bottom: 3mm; } .page.fit1 h2 { margin: 3mm 0 1.5mm; } .page.fit1 .note { margin: 2mm 0; padding: 2mm 3mm; }
+.page.fit1 .card { padding-top: 2.5mm; padding-bottom: 2.5mm; } .page.fit1 .g2, .page.fit1 .g3, .page.fit1 .g4 { gap: 2.5mm; } .page.fit1 .sub-l { margin-bottom: 2.5mm; }
+.page.fit2 { line-height: 1.55; } .page.fit2 .photo { height: 20mm; margin-bottom: 2.5mm; } .page.fit2 h3 { margin-bottom: 1.2mm; padding-bottom: 1.2mm; } .page.fit2 .eyebrow { margin-top: 2mm; }
 .lead { color: #33434a; margin: -1mm 0 4mm; font-size: 9.5pt; }
 .card { background: #fff; border: 1px solid #e3dfd6; border-radius: 12px; padding: 4mm 4.5mm; break-inside: avoid; }
 .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; margin-bottom: 3.5mm; } .g3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 3mm; }
