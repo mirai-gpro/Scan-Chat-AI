@@ -175,7 +175,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const menus = m.diet.menus.filter((x) => x.name.text);
   const half = Math.ceil(menus.length / 2);
   [menus.slice(0, half), menus.slice(half)].filter((ms) => ms.length).forEach((ms, i, arr) => {
-    pages.push(page(`${L.menuEyebrow} · ${menus.length}`, arr.length > 1 ? `${L.menuTitle} ${i + 1}/${arr.length}` : L.menuTitle, null,
+    pages.push(page(`${L.menuEyebrow} · ${menus.length}`, arr.length > 1 ? (i === 0 ? L.menuTitleFront : L.menuTitleBack) : L.menuTitle, null,
       `<div class="menus">${ms.map((x) => `<div class="menu"><span class="cat">${tx(x.category)}</span><div><b>${tx(x.name)}</b>${para(x.description)}</div></div>`).join('')}</div>`));
   });
 
