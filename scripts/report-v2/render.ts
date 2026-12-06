@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { DirSource } from '../../src/lib/report-v2/dir-source';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { geminiTransport, type LlmTransport, type LlmCallRecord } from '../../src/lib/report-v2/llm';
-import { stubTransport, type StubMode } from './stub-llm';
+import { stubImageClient, stubTransport, type StubMode } from './stub-llm';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 
 const REPO = resolve(process.cwd());
@@ -60,6 +60,7 @@ async function main() {
   const r = await runReportV2(new DirSource(root), {
     uid, mode: (get('mode') as 'reproduce' | 'normal') ?? 'normal', generation: get('generation'), pins,
     displayName: get('name') ?? '（お名前）', synthetic: args.includes('--synthetic'), llm,
+    ...(args.includes('--stub-visuals') ? { visuals: { imageClient: stubImageClient() } } : {}),
     assets: { wellfortLogo: logo('wellfort_logo.png'), welltectLogo: logo('welltect_logo.png'),
       photos: { diet: photo('diet.jpg'), exercise: photo('exercise.jpg'), sleep: photo('sleep.jpg'), alcohol: photo('alcohol.jpg'), checkup: photo('checkup.jpg'), food: photo('food.jpg') } },
   });

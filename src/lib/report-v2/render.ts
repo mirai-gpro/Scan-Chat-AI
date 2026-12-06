@@ -19,6 +19,8 @@ import { fmtNum, outOfRange, refLabel, valueWithUnit } from './compose';
 import { L, WEEKDAYS, jpDate } from './labels';
 import { NOTICES, PREVIEW_BANNERS } from './notices';
 import type { EvidenceText, Fact, ReportV2Document } from './types';
+import { CHART_CSS, renderChart } from './charts';
+import type { ChartSlot } from './visuals';
 
 export interface RenderAssets {
   wellfortLogo?: string;
@@ -62,7 +64,10 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const facts = new Map(doc.facts.map((f) => [f.factId, f]));
   const F = (id: string | null | undefined) => (id ? facts.get(id) : undefined);
   const pages: string[] = [];
-  const p = assets.photos ?? {};
+  const vi = doc.visuals?.images ?? {};
+  const p: Record<string, string | undefined> = { ...(assets.photos ?? {}), ...vi };
+  const charts = (slot: ChartSlot) => (doc.visuals?.charts ?? []).filter((c) => c.slot === slot);
+  const chartHtml = (slot: ChartSlot) => charts(slot).map((c) => renderChart(c, { ai: '%', genetic: L.times, secondaryLabel: L.fiveYear })).join('');
   const pd = doc.patientDisplay;
   const banners = [
     (doc.generation.model ?? '').startsWith('stub') ? PREVIEW_BANNERS.stub : '',
@@ -83,7 +88,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   // ── 1 表紙 + 5 つの行動 ──
   const acts = m.actions.filter((a) => a.title.text);
   const actionCards = acts.map((ac, i) => `
-    <div class="act ${i === 4 ? 'wide' : ''}">${p[ac.theme] ? `<div class="act-photo" style="background-image:url('${attr(p[ac.theme]!)}')"></div>` : ''}
+    <div class="act ${i === 4 ? 'wide' : ''}">${(p[`act_${ac.theme}`] ?? p[ac.theme]) ? `<div class="act-photo" style="background-image:url('${attr((p[`act_${ac.theme}`] ?? p[ac.theme])!)}')"></div>` : ''}
       <div class="act-b"><span class="num">${['I', 'II', 'III', 'IV', 'V'][i] ?? i + 1}</span>
       <h3>${tx(ac.title)}</h3>${para(ac.description)}${tx(ac.tracking) ? `<p class="track">${esc(L.tracking)}${tx(ac.tracking)}</p>` : ''}</div></div>`).join('');
   pages.push(`<section class="page cover">${bannerHtml}
@@ -112,7 +117,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     return `<div class="tile ${r === 'in' ? 'ok' : 'chk'}"><span>${esc(f.name)}</span><b>${esc(typeof f.value === 'number' ? fmtNum(f.value) : f.value)}</b><small>${esc(f.unit ?? '')}${f.unit && refLabel(f) ? ' ／ ' : ''}${esc(refLabel(f))}</small></div>`;
   }).join('');
   pages.push(page(L.summaryEyebrow, L.summaryTitle, m.summary.lead,
-    `${tiles ? `<div class="tiles">${tiles}</div>` : ''}
+    `${tiles ? `<div class="tiles">${tiles}</div>` : ''}${chartHtml('health_index')}
     <div class="g2">${card(L.strengths, ul(m.summary.strengths, 'good'))}${card(L.improvements, ul(m.summary.improvements, 'warn'))}</div>
     ${tx(m.summary.priority) ? `<div class="note strong"><b>${esc(L.priority)}</b>${tx(m.summary.priority)}</div>` : ''}`));
 
@@ -122,7 +127,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     pages.push(page(`${L.aiEyebrow} · ${dotDate(doc.aiPredictionDate)}`, L.aiTitle, null,
       `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.aiPrediction)}</p>`)}${m.aiPrediction ? card(L.thisTime, para(m.aiPrediction.commentary)) : ''}</div>
       <h2>${esc(L.aiTop)}${ai.length}${esc(L.items)}</h2>
-      ${bars(ai.map((f) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}%`,
+      ${charts('ai').length ? chartHtml('ai') : bars(ai.map((f) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}%`,
         sub: `${L.fiveYear} ${f.attrs?.five_year ?? '—'} ／ ${L.relRisk} ${f.attrs?.relative_risk ?? '—'}${L.times}` })))}
       ${note(NOTICES.aiRanking)}`));
   }
@@ -134,7 +139,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     pages.push(page(`${L.geneticEyebrow} · ${dotDate(doc.geneticTestDate)}`, L.geneticTitle, null,
       `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.genetic)}</p>`)}${m.genetic ? card(L.thisTime, para(m.genetic.commentary)) : ''}</div>
       <h2>${esc(L.geneticTop)}${gn.length}${esc(L.count)}</h2>
-      ${bars(gn.map(({ x, f }) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}${L.times}`,
+      ${charts('genetic').length ? chartHtml('genetic') : bars(gn.map(({ x, f }) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}${L.times}`,
         sub: [x.category ? `${L.category}${x.category}` : '', x.incidence ? `${L.incidence} ${x.incidence}` : ''].filter(Boolean).join(' ／ ') })))}
       ${gHeld ? note(NOTICES.geneticHeld, 'warm') : ''}
       ${note(NOTICES.geneticRanking)}`));
@@ -162,7 +167,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
         <div class="tr"><span>${esc(slashDate(x.date))}</span><span class="track sm"><span class="fill" style="width:${Math.round((x.value / max) * 100)}%"></span></span><b>${esc(fmtNum(x.value))} ${esc(s.unit)}</b></div>`).join('')}</div>`);
     }).join('');
     pages.push(page(L.trendEyebrow, L.trendTitle, null,
-      `<div class="g2">${box}</div>${card(L.howToCompare, ul(m.trends.commentary, 'good'))}${note(NOTICES.trend)}`));
+      `${charts('trend').length ? `<div class="charts2">${chartHtml('trend')}</div>` : `<div class="g2">${box}</div>`}${card(L.howToCompare, ul(m.trends.commentary, 'good'))}${note(NOTICES.trend)}`));
   }
 
   // ── 8 食材の選び方 ──
@@ -217,7 +222,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     `<div class="g2">${card(L.hmRecords, ul(m.healthManagement.records, 'good'))}${card(L.hmNutrition, ul(m.healthManagement.nutrition, 'good'))}</div>
     ${labActs.length ? `<h2>${esc(L.hmLabActions)}</h2><div class="rows">${labActs.map((c) => `<div class="row"><b class="teal">${tx(c.area)}</b><span>${tx(c.nextAction)}</span></div>`).join('')}</div>` : ''}
     ${m.healthManagement.bring.some((x) => x.text) ? `<h2>${esc(L.hmBring)}</h2><div class="g2 checks">${m.healthManagement.bring.filter((x) => x.text).map((x) => `<div class="ck"><span class="box"></span>${tx(x)}</div>`).join('')}</div>` : ''}
-    ${note(NOTICES.healthManagement)}`));
+    ${note(NOTICES.healthManagement)}`, p.checkup));
 
   // ── 17-19 チェックシート (空欄固定・項目は LLM) ──
   ([[L.sheetDiet, m.checkSheets.diet], [L.sheetExercise, m.checkSheets.exercise], [L.sheetLife, m.checkSheets.lifestyle]] as const)
@@ -245,7 +250,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
 
   const footer = `${L.footer}${doc.draft ? L.footerDraft : ''}`;
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(L.reportTitle)}</title>
-<style>${CSS.replace('__FOOTER__', footer.replace(/["\\]/g, ''))}</style></head><body>${pages.join('\n')}</body></html>`;
+<style>${CSS.replace('__FOOTER__', footer.replace(/["\\]/g, ''))}${CHART_CSS}</style></head><body>${pages.join('\n')}</body></html>`;
 }
 
 

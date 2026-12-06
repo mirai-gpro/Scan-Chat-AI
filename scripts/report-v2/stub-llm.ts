@@ -137,6 +137,7 @@ export function stubTransport(mode: StubMode = 'ok'): LlmTransport & { calls: st
       calls.push(u.task);
       if (mode === 'no_response') throw new Error('timeout (stub)');
       if (mode === 'unparsable') return 'not json';
+      if (u.task.startsWith('visual_')) return JSON.stringify(stubVisualPlan(u.input as unknown as VisIn));
       if (u.task === 'audit') {
         audits++;
         if (mode === 'audit_unavailable') throw new Error('503 (stub)');
@@ -152,6 +153,39 @@ export function stubTransport(mode: StubMode = 'ok'): LlmTransport & { calls: st
         unknown: mode === 'unknown_evidence',
         mismatch: mode === 'semantic_mismatch',
       }));
+    },
+  };
+}
+
+type VisCand = { fact_id: string; label: string; value: number; ref_low: number | null; ref_high: number | null };
+type VisIn = { image_slots: string[]; chart_candidates: Record<string, { allowed_types: string[]; facts: VisCand[] }> };
+
+/** 写真・グラフの設計のスタブ (経路と組版の確認用。デザインの質は検証しない)。 */
+export function stubVisualPlan(input: VisIn) {
+  const out = (c: VisCand) => (c.ref_high != null && c.value > c.ref_high) || (c.ref_low != null && c.value < c.ref_low);
+  return {
+    images: input.image_slots.map((slot) => ({ slot, prompt: `stub illustration for ${slot}` })),
+    charts: Object.entries(input.chart_candidates).map(([key, v]) => {
+      const [slot, series] = [key.split(':')[0], key.split(':').slice(1).join(':')];
+      const facts = slot === 'trend' ? v.facts
+        : slot === 'health_index' ? [...v.facts].sort((a, b) => Number(out(b)) - Number(out(a))).slice(0, 6)
+        : [...v.facts].sort((a, b) => b.value - a.value).slice(0, 5);
+      return { slot, series, type: v.allowed_types[0], title: `（スタブ）${series || slot}`, caption: '',
+        items: facts.map((f) => ({ fact_id: f.fact_id, label: f.label, value: f.value })), highlight_fact_ids: facts.slice(0, 1).map((f) => f.fact_id) };
+    }),
+  };
+}
+
+/** 画像生成のスタブ (単色の JPEG)。 */
+export function stubImageClient() {
+  const colors = ['#cfe3df', '#e8dccb', '#d9e6ec', '#efe4d2', '#dbe8d6'];
+  let n = 0;
+  return {
+    async generate(_prompt: string, aspect: '4:3' | '1:1' | '16:9') {
+      const sharp = (await import('sharp')).default;
+      const [w, h] = aspect === '1:1' ? [512, 512] : aspect === '4:3' ? [640, 480] : [800, 450];
+      const bytes = await sharp({ create: { width: w, height: h, channels: 3, background: colors[n++ % colors.length] } }).jpeg().toBuffer();
+      return { bytes: new Uint8Array(bytes), mime: 'image/jpeg', model: 'stub-image', api: 'interactions' as const };
     },
   };
 }

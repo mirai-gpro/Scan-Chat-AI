@@ -22,7 +22,9 @@ import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { L } from '../../src/lib/report-v2/labels';
 import { NOTICE_STATUS, PREVIEW_BANNERS } from '../../src/lib/report-v2/notices';
 import type { EvidenceText } from '../../src/lib/report-v2/types';
-import { stubTransport, type StubMode } from './stub-llm';
+import { stubImageClient, stubTransport, type StubMode } from './stub-llm';
+import { checkChart, findImage } from '../../src/lib/report-v2/visuals';
+import { buildSyntheticFiles, MemorySource } from '../../src/lib/report-v2/synthetic-fixture';
 import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 
@@ -208,6 +210,36 @@ async function main() {
     ok(bad, '⑫ UUID 以外の uid を拒否');
     ok(!isSafeRelativeKey('../a') && !isSafeRelativeKey('/a') && isSafeRelativeKey('date/2026_11_29/a.json'), '⑫ 相対キーの .. と絶対パスを拒否');
     ok(parseReferences('1. 厚生労働省「A」 https://x.example/a\n2. 文部科学省「B」').map((x) => x.url).join() === 'https://x.example/a,', '⑫ 参考資料 URL は本文にあるものだけ');
+
+    // ⑮ 写真・グラフ (LLM が設計・画像モデルが生成。値はプログラムが事実と照合)
+    {
+      const pool = [
+        { fact_id: 'a1', label: '大腸がん', value: 12.5, unit: '%', date: '2026-09-02', ref_low: null, ref_high: null, secondary: 6 },
+        { fact_id: 'a2', label: '胃がん', value: 8, unit: '%', date: '2026-09-02', ref_low: null, ref_high: null, secondary: 4 },
+        { fact_id: 'a3', label: '肺がん', value: 3, unit: '%', date: '2026-09-02', ref_low: null, ref_high: null, secondary: 1 },
+      ];
+      const good = { slot: 'ai', type: 'hbar', title: '10年発症率の上位', caption: '大腸がんが12.5%で最も高い。',
+        items: [{ fact_id: 'a1', label: '大腸がん', value: 12.5 }, { fact_id: 'a2', label: '胃がん', value: 8 }] };
+      ok(checkChart(good, pool).issues.length === 0, '⑮ 事実どおりのグラフ設計は通る');
+      ok(checkChart({ ...good, items: [{ fact_id: 'a1', label: '大腸がん', value: 13 }] }, pool).issues.some((i) => /value/.test(i)), '⑮ 値の書き換えを検出');
+      ok(checkChart({ ...good, items: [{ fact_id: 'a1', label: '胃がん', value: 12.5 }] }, pool).issues.some((i) => /label/.test(i)), '⑮ 項目名の取り違えを検出');
+      ok(checkChart({ ...good, items: [{ fact_id: 'zz', label: 'x', value: 1 }] }, pool).issues.some((i) => /candidate/.test(i)), '⑮ 候補に無い事実を検出');
+      ok(checkChart({ ...good, items: [{ fact_id: 'a2', label: '胃がん', value: 8 }, { fact_id: 'a1', label: '大腸がん', value: 12.5 }] }, pool).issues.some((i) => /order/.test(i)), '⑮ 並び順 (順位) の誤りを検出');
+      ok(checkChart({ ...good, items: [{ fact_id: 'a1', label: '大腸がん', value: 12.5 }, { fact_id: 'a3', label: '肺がん', value: 3 }] }, pool).issues.some((i) => /top/.test(i)), '⑮ 上位でない項目を上位として載せるのを検出');
+      ok(checkChart({ ...good, caption: '30%を超える。' }, pool).issues.some((i) => /number 30/.test(i)), '⑮ 説明文の事実に無い数値を検出');
+      ok(findImage({ outputs: [{ type: 'image', mime_type: 'image/jpeg', data: 'A'.repeat(300) }] })?.mime === 'image/jpeg'
+        && findImage({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'B'.repeat(300) } }] } }] })?.mime === 'image/png', '⑮ 画像応答 (Interactions / generateContent) を読める');
+      const vb = buildSyntheticFiles();
+      const vr = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
+        displayName: 'x', synthetic: true, llm: stubTransport('ok'), visuals: { imageClient: stubImageClient() } });
+      const vis = vr.document?.visuals;
+      ok(!!vis && vis.charts.length >= 4 && vis.charts.every((c) => c.origin === 'llm'), '⑮ 合成データで AI予測・遺伝子・推移・基準範囲のグラフを LLM 設計で組む');
+      ok(!!vis && Object.keys(vis.images).length === 11 && (vr.html ?? '').includes('data:image/jpeg'), '⑮ 11 枠の画像を生成して紙面に入れる');
+      ok((vr.html ?? '').split('class="page').length - 1 === 20, '⑮ 写真・グラフを入れても 20 ページ構成');
+      const vfail = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
+        displayName: 'x', synthetic: true, llm: stubTransport('ok'), visuals: { imageClient: { generate: async () => { throw new Error('down'); } } } });
+      ok(vfail.generation.status === 'complete_pending_approval' && !!vfail.html && !(vfail.html ?? '').includes('data:image/jpeg'), '⑮ 画像生成が落ちても報告書は止めない (固定素材にも落とさない)');
+    }
 
     // ⑬ V1 を変えていない
     const V1 = ['src/lib/report-adapter.ts', 'src/lib/report-model.ts', 'src/lib/report-sections.ts', 'src/lib/report-view.ts',

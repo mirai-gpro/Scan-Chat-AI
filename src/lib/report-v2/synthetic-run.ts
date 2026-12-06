@@ -5,6 +5,7 @@
  * source_key=synthetic:<commit>:<model> で保存し、/api/report-v2/synthetic-latest で読む。
  */
 import { runReportV2 } from './pipeline';
+import { geminiImageClient, imageModels } from './visuals';
 import { geminiTransport, inputCoverage, type LlmCallRecord } from './llm';
 import { buildSyntheticFiles, MemorySource, SYN_UID } from './synthetic-fixture';
 
@@ -43,6 +44,7 @@ export async function runSyntheticOnce(db: any): Promise<Record<string, unknown>
     const r = await runReportV2(new MemorySource(buildSyntheticFiles()), {
       uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
       displayName: '（合成データ）', synthetic: true, llm,
+      visuals: { imageClient: geminiImageClient(apiKey, imageModels()) },
       assets: { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' },
     });
     const status = r.generation.status === 'complete_pending_approval' ? 'ready'
