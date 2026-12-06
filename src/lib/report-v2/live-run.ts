@@ -4,8 +4,7 @@
  */
 import { S3Source } from './s3-source';
 import { runReportV2 } from './pipeline';
-import { geminiImageClient, imageModels } from './visuals';
-import { imageKey } from './image-probe';
+import { reportImageClient } from './image-probe';
 import { geminiTransport, REPORT_V2_DEFAULT_MODEL, type LlmCallRecord } from './llm';
 
 export interface V2LiveResult {
@@ -27,7 +26,7 @@ export async function runLiveReportV2(uid: string, displayName: string): Promise
     uid, mode: 'normal', displayName, synthetic: false,
     // Explicitly enabled ONLY inside authenticated production worker, not general APIs.
     allowRealPatientData: true, llm,
-      visuals: { imageClient: geminiImageClient(imageKey()?.key ?? apiKey, imageModels()) },
+      visuals: { imageClient: (await reportImageClient())?.client ?? null },
     // Same brand mark assets as existing A4 renderer. Photos intentionally omitted
     // for the plain reference baseline; charts remain fully rendered.
     assets: {

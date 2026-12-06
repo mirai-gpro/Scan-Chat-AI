@@ -5,9 +5,9 @@
  * source_key=synthetic:<commit>:<model> で保存し、/api/report-v2/synthetic-latest で読む。
  */
 import { runReportV2 } from './pipeline';
-import { geminiImageClient, imageModels, listImageModels } from './visuals';
+import { listImageModels } from './visuals';
 import { geminiTransport, inputCoverage, REPORT_V2_DEFAULT_MODEL, type LlmCallRecord } from './llm';
-import { imageKey } from './image-probe';
+import { reportImageClient } from './image-probe';
 import { buildSyntheticFiles, MemorySource, SYN_UID } from './synthetic-fixture';
 
 const PINS = {
@@ -69,7 +69,8 @@ async function runSyntheticModel(db: any, apiKey: string, model: string): Promis
     const llm = await geminiTransport(apiKey, model, (c) => calls.push(c));
     // 画像の権限・課金・割り当ての診断: この鍵で見える画像モデルを先に引き、候補に足す
     const visible = await listImageModels(apiKey);
-    const imageClient = geminiImageClient(imageKey()?.key ?? apiKey, imageModels(Array.isArray(visible) ? visible.map((m) => m.name) : []));
+    const picked = await reportImageClient();
+    const imageClient = picked?.client ?? null;
     const r = await runReportV2(new MemorySource(buildSyntheticFiles()), {
       uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
       displayName: '（合成データ）', synthetic: true, llm,
@@ -82,7 +83,7 @@ async function runSyntheticModel(db: any, apiKey: string, model: string): Promis
     await db.from('report_v2_versions').update({
       status, html: r.html, document: r.document,
       generation: { ...r.generation, model, input_coverage: inputCoverage(r.bundle),
-        image_probe: { visible_models: visible, attempts: imageClient.attempts } },
+        image_probe: { visible_models: visible, image_source: picked?.source ?? null, attempts: imageClient?.attempts ?? [] } },
       calls, timings: { ...r.timings, total_ms: Date.now() - t0 },
       completed_at: now, updated_at: now, error: status === 'failed' ? 'generation_failed' : null,
     }).eq('id', claim.data.id);
