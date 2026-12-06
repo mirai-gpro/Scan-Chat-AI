@@ -24,6 +24,6 @@ export const GET: APIRoute = async (ctx) => {
   return new Response(String(data.html),{
     headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store',
       'x-content-type-options':'nosniff','referrer-policy':'no-referrer',
-      'content-security-policy':"default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"}
+      'content-security-policy':"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"}
   });
 };
