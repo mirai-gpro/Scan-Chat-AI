@@ -92,7 +92,7 @@ async function liveSummary(sb: any, daysRaw: number) {
  */
 async function reproduceSummary(sb: any) {
   const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
-    .select('source_key,status,error,attempt_count,started_at,completed_at,updated_at,timings,calls,gen:generation->status,unresolved:generation->unresolved,meta:generation->reproduce,vis:document->visuals->trace,nrefs:document->references,charts:document->visuals->charts')
+    .select('source_key,status,error,attempt_count,started_at,completed_at,updated_at,timings,calls,gen:generation->status,gen_error:generation->error,unresolved:generation->unresolved,meta:generation->reproduce,vis:document->visuals->trace,nrefs:document->references,charts:document->visuals->charts')
     .like('source_key', 'reproduce:%').order('started_at', { ascending: false }).limit(1).maybeSingle();
   if (error) return new Response('lookup_failed', { status: 503 });
   const res = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
@@ -107,13 +107,16 @@ async function reproduceSummary(sb: any) {
   const roles: Record<string, number> = {};
   for (const m of meta.manifest ?? []) roles[`${m.sourcePrefix}:${m.selectedRole}`] = (roles[`${m.sourcePrefix}:${m.selectedRole}`] ?? 0) + 1;
   const imgs = ((data.vis ?? {}) as { images?: { ok?: boolean; model?: string }[]; imageUsd?: number }).images ?? [];
-  const calls = (data.calls ?? []) as { task: string; ms: number; ok: boolean; promptTokens: number | null; outputTokens: number | null; thoughtsTokens: number | null; modelVersion?: string | null }[];
+  const calls = (data.calls ?? []) as { task: string; ms: number; ok: boolean; promptTokens: number | null; outputTokens: number | null; thoughtsTokens: number | null; modelVersion?: string | null; finishReason?: string | null; error?: string }[];
+  // 失敗の理由は API の状態と文言だけ (要求本文は記録していない)。念のため uid 形と長い数字を伏せる。
+  const mask = (x: unknown) => x == null ? null : String(x).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '<id>').replace(/\d{5,}/g, '<n>').slice(0, 240);
   const cmp = meta.compare;
   return res({
     status: data.status, generation_status: data.gen, error: data.error, attempts: data.attempt_count,
     commit: String(data.source_key).split(':')[1], started_at: data.started_at, completed_at: data.completed_at, updated_at: data.updated_at,
     timings: data.timings, model: meta.model, text_usd: meta.text_usd, image_usd: ((data.vis ?? {}) as { imageUsd?: number }).imageUsd ?? meta.image_usd ?? null,
-    calls: calls.map((c) => ({ task: c.task, ms: c.ms, ok: c.ok, in: c.promptTokens, out: c.outputTokens, think: c.thoughtsTokens, model: c.modelVersion })),
+    calls: calls.map((c) => ({ task: c.task, ms: c.ms, ok: c.ok, in: c.promptTokens, out: c.outputTokens, think: c.thoughtsTokens, model: c.modelVersion, finish: c.finishReason ?? null, error: mask(c.error) })),
+    generation_error: mask(data.gen_error),
     link: meta.link ? { unproven: meta.link.unproven ?? [], after_receipt_files: meta.link.afterReceipt?.length ?? 0,
       ledger_rows: meta.link.ledger?.length ?? 0, ledger_item_rows: meta.link.ledgerItems?.length ?? 0,
       formats: Object.fromEntries(Object.entries(meta.link.formats ?? {}).map(([k, v]) => [k, { pinned: !!v.pin, method: v.method, candidates: v.candidates.length }])) } : null,
