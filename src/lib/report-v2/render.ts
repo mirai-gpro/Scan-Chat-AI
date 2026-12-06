@@ -293,10 +293,10 @@ h1 { font-size: 22pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0
 .band { display: flex; align-items: baseline; gap: 3mm; background: linear-gradient(100deg,#12303d,#2a7c80); color: #fff; border-radius: 14px; padding: 6mm 7mm; }
 .band b { font-size: 30pt; font-family: "Noto Serif CJK JP",serif; } .band-r { margin-left: auto; text-align: right; font-size: 8pt; }
 .big { font-size: 22pt; margin: 1mm 0 2mm; } .big em { font-style: normal; color: #a8835a; font-size: 30pt; }
-.acts { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; }
-.act { display: flex; background: #fff; border: 1px solid #e3dfd6; border-radius: 12px; overflow: hidden; min-height: 30mm; break-inside: avoid; } .act.wide { grid-column: 1 / -1; }
+.acts { display: grid; grid-template-columns: 1fr 1fr; gap: 2.8mm; }
+.act { display: flex; background: #fff; border: 1px solid #e3dfd6; border-radius: 12px; overflow: hidden; min-height: 26mm; break-inside: avoid; } .act.wide { grid-column: 1 / -1; }
 .act-photo { width: 28mm; background-size: cover; background-position: center; flex: none; }
-.act-b { padding: 4mm; position: relative; } .act-b h3 { border: 0; padding: 0; margin: 0 0 1.5mm 10mm; } .act-b p { margin: 0 0 1.5mm; font-size: 8.5pt; }
+.act-b { padding: 3mm 3.5mm; position: relative; } .act-b h3 { border: 0; padding: 0; margin: 0 0 1.5mm 10mm; } .act-b p { margin: 0 0 1.2mm; font-size: 8pt; line-height: 1.5; }
 .num { position: absolute; left: 3mm; top: 3mm; width: 8mm; height: 8mm; border-radius: 50%; background: #2a7c80; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 7pt; font-family: serif; }
 .track { display: block; } .act-b .track, p.track { color: #2a7c80; font-weight: 700; border-top: 1px solid #ece9e2; padding-top: 1.5mm; }
 .tiles { display: grid; grid-template-columns: repeat(4,1fr); gap: 3mm; margin-bottom: 4mm; }
