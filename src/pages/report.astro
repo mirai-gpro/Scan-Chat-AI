@@ -63,11 +63,16 @@ if (u && url.searchParams.get('legacy') !== '1' &&
     (import.meta.env.REPORT_V2_PUBLIC_ENABLED || process.env.REPORT_V2_PUBLIC_ENABLED) === 'true') {
   const sb = getServerSupabase();
   if (sb) {
-    const { data: v2 } = await (sb.schema('diagnosis') as any)
-      .from('report_v2_versions').select('id')
-      .eq('diagnostic_user_id', u).eq('status','ready')
-      .order('completed_at',{ascending:false}).limit(1).maybeSingle();
-    if (v2) return Astro.redirect('/report-v2' + url.search, 302);
+    const db = sb.schema('diagnosis') as any;
+    const { data: latestReceipt } = await db.from('diagnosis_results')
+      .select('source_key').eq('diagnostic_user_id',u)
+      .neq('status','superseded').order('received_at',{ascending:false}).limit(1).maybeSingle();
+    if (latestReceipt?.source_key) {
+      const { data: v2 } = await db.from('report_v2_versions').select('id')
+        .eq('diagnostic_user_id', u).eq('source_key',latestReceipt.source_key).eq('status','ready')
+        .limit(1).maybeSingle();
+      if (v2) return Astro.redirect('/report-v2' + url.search, 302);
+    }
   }
 }
 
