@@ -27,9 +27,9 @@ function sourceGeneration(uid: string, key: string): string | null {
 }
 export const GET: APIRoute = async ({request}) => {
   if (!authorized(request)) return json({ok:false,error:'unauthorized'},401);
-  if ((import.meta.env.REPORT_V2_REAL_DATA_ENABLED || process.env.REPORT_V2_REAL_DATA_ENABLED) !== 'true') {
-    return json({ok:false,status:'disabled',error:'REPORT_V2_REAL_DATA_ENABLED is not true'},503);
-  }
+  // Cron/ADMIN Bearer authorization is the production execution gate.
+  // No second environment flag: absent/miscompiled flags can silently block
+  // the time-critical Elith receipt path while strong authentication is intact.
   const sb = getServerSupabase();
   if (!sb) return json({ok:false,error:'database_not_configured'},503);
   const db = sb.schema('diagnosis') as any;
