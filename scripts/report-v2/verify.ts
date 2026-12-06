@@ -216,6 +216,13 @@ async function main() {
       ok(/programTrendChart\(doc, t\.name, t\.kind\)/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/render.ts'), 'utf8'))
         && /x\.name === series && x\.kind === kind/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/visuals.ts'), 'utf8')), '㉑ 推移の既定グラフは同じ検査種別の系列だけ (健診と血液検査の同名項目を混ぜない)');
       {
+        let n = 0;
+        const flaky = { model: 'stub:rev', async generate(_s: string, u: string) { n++; return n === 1 ? '{"chapters": {"actionsIntro": {"text": "壊れ' : JSON.stringify({ chapters, wording_fixes: [] }); } };
+        const rf = await reviseChapters(structuredClone(docR), bR, flaky);
+        ok(!!rf.manuscript && n === 2 && rf.rounds.some((x) => !x.ok && x.kind === 'revise_chapters'), '㉑ 改訂: 壊れた JSON の応答はやり直す (形をプロンプトに書く方式で)');
+      }
+      ok(/task === 'audit' \|\| task === 'revise_chapters'/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/llm.ts'), 'utf8')), '㉑ 章の改訂は Gemini に JSON の形を強制させる');
+      {
         const old = JSON.parse(JSON.stringify(rOk.document!));
         delete old.lifestyle; delete old.audit; delete old.trends; delete old.manuscript.diet.menus;
         const keep = JSON.stringify(old.manuscript.summary);

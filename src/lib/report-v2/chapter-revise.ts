@@ -20,7 +20,7 @@ import type { ReportSource } from './source';
 import type { ElithSection, EvidenceBundle, EvidenceText, Manuscript, ManuscriptIssue, ReportV2Document } from './types';
 
 /** 改訂の版。上げると、まだこの版で改訂していない報告書がもう一度対象になる。 */
-export const CONTENT_REVISION = 'chapters-2026-12-07a';
+export const CONTENT_REVISION = 'chapters-2026-12-07b';
 export const REVISE_PROMPT_VERSION = 'report-v2-chapter-revise/1.0';
 
 const fieldsOf = (n: Node) => (n.t === 'obj' ? n.fields : {});
@@ -173,17 +173,31 @@ export async function reviseChapters(doc: ReportV2Document, b: EvidenceBundle, l
   let fixesByProblem: Record<string, number> = {};
   for (let round = 1; round <= 2; round++) {
     const t0 = Date.now();
-    let raw: Raw;
-    try {
-      const out = await llm.generate(SYSTEM_CHAPTER_REVISE, JSON.stringify({
-        task: 'revise_chapters', input, previous_manuscript: toRaw(prev), valid_evidence_ids: ids,
-        ...(extra.length ? { issues: extra.map(({ path, code, message }) => ({ path, code, message })) } : {}),
-      }), REVISE_SCHEMA);
-      raw = JSON.parse(out.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')) as Raw;
-    } catch (e) {
-      rounds.push({ kind: 'revise_chapters', ok: false, issues: 0, ms: Date.now() - t0, error: String(e instanceof Error ? e.message : e).slice(0, 160) });
-      break;
+    // 1 回目は Gemini に JSON の形を強制させる。形の強制が通らない・JSON が壊れていたときは、
+    // 形をプロンプトに書く方式でやり直す (最大 3 回)。文は LLM が返したものだけを使う。
+    const user = (task: string) => JSON.stringify({
+      task, input, previous_manuscript: toRaw(prev), valid_evidence_ids: ids,
+      ...(extra.length ? { issues: extra.map(({ path, code, message }) => ({ path, code, message })) } : {}),
+    });
+    let raw: Raw | null = null;
+    let lastErr = '';
+    for (const task of ['revise_chapters', 'revise_chapters_plain', 'revise_chapters_plain']) {
+      try {
+        const out = await llm.generate(SYSTEM_CHAPTER_REVISE, user(task), REVISE_SCHEMA);
+        const body = out.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '');
+        let j: unknown;
+        try { j = JSON.parse(body); } catch {
+          const a = body.indexOf('{'), z = body.lastIndexOf('}');
+          j = JSON.parse(a >= 0 && z > a ? body.slice(a, z + 1) : body);
+        }
+        if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not_an_object');
+        raw = j as Raw; break;
+      } catch (e) {
+        lastErr = String(e instanceof Error ? e.message : e).slice(0, 160);
+        rounds.push({ kind: task, ok: false, issues: 0, ms: Date.now() - t0, error: lastErr });
+      }
     }
+    if (!raw) break;
     const meta: TextMeta = { model: llm.model, promptVersion: REVISE_PROMPT_VERSION, generatedAt: now().toISOString(), round };
     const merged = mergeRevision(round === 1 ? doc.manuscript : last!.manuscript, raw, meta);
     if (round > 1 && last) merged.changed = [...new Set([...last.changed, ...merged.changed])];
