@@ -112,16 +112,21 @@ export function checkText(path: string, t: EvidenceText, ix: EvidenceIndex): Man
   for (const n of new Set(nums(textNoDates))) {
     if (!allowed.has(n)) out.push(p(path, 'number_not_in_evidence', `数値 ${n} は引いた根拠にありません`));
   }
-  // 基準範囲と逆のことを書いていないか (文中に名前が出る検査値だけを見る)
-  const named = cited.filter((f) => f.domain === 'lab' && t.text.includes(f.name));
-  const states = new Set(named.map((f) => outOfRange(f)).filter((r) => r !== null));
-  if (states.size === 1) {
+  // Compare normal/abnormal claims WITHIN their clause. The approved sample
+  // frequently contrasts good results and abnormal results in one sentence:
+  // "blood pressure is in range, but glucose is high". Scanning the entire
+  // sentence made that accurate text a false range_contradiction.
+  const clauses = t.text.split(/[。！？、；;\n]/).map(x => x.trim()).filter(Boolean);
+  for (const clause of clauses) {
+    const named = cited.filter(f => f.domain === 'lab' && clause.includes(f.name));
+    const states = new Set(named.map(f => outOfRange(f)).filter(r => r !== null));
+    if (states.size !== 1) continue;
     const st = [...states][0];
-    if ((st === 'high' || st === 'low') && /基準(範囲)?内|正常範囲|問題(は)?ありません/.test(t.text)) {
-      out.push(p(path, 'range_contradiction', `${named.map((f) => f.name).join('・')} は原票の基準範囲外ですが、範囲内と読める書き方です`));
+    if ((st === 'high' || st === 'low') && /基準(範囲)?内|正常範囲|問題(は)?ありません/.test(clause)) {
+      out.push(p(path, 'range_contradiction', `${named.map(f => f.name).join('・')} は原票の基準範囲外ですが、範囲内と読める書き方です`));
     }
-    if (st === 'in' && /基準(範囲)?(を|より)?(上|下)回|基準外|範囲外|高値|低値/.test(t.text)) {
-      out.push(p(path, 'range_contradiction', `${named.map((f) => f.name).join('・')} は原票の基準範囲内ですが、範囲外と読める書き方です`));
+    if (st === 'in' && /基準(範囲)?(を|より)?(上|下)回|基準外|範囲外|高値|低値/.test(clause)) {
+      out.push(p(path, 'range_contradiction', `${named.map(f => f.name).join('・')} は原票の基準範囲内ですが、範囲外と読める書き方です`));
     }
   }
   for (const fb of FORBIDDEN) if (fb.re.test(t.text)) out.push(p(path, 'forbidden_expression', `禁止表現 (${fb.reason})`));
