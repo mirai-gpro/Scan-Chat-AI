@@ -112,6 +112,10 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
       dateNotes: [cur[0] && T(`健診の値は${jp(cur[0].test_date)}の検査結果です。`, [cur[0].fact_id]), sleep[0] && T(`生活習慣は${jp(sleep[0].test_date)}の回答です。`, [sleep[0].fact_id])].filter(Boolean),
     },
   };
+  // Validation fixture matches the reference's exact item counts.
+  // Stub-only repeated items are not part of production text generation.
+  m.diet.menus.push(...m.diet.menus.slice(0, 8));
+  m.exercise.activities.push(...m.exercise.activities.slice(0, 5));
   if (opt.unknown) m.summary.lead.evidence_ids = ['zz-999'];
   return m;
 }
