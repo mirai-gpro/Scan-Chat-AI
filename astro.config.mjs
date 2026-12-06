@@ -25,9 +25,11 @@ export default defineConfig({
    */
   security: { checkOrigin: false },
   adapter: vercel({
-    // gemini-2.5-flash で密度の高い検査表 (~39 項目) を転記すると
-    // 30〜50 秒かかるため、デフォルト 10〜15 秒では足りない。
-    maxDuration: 60,
+    // V2 generation invokes multiple Gemini calls (generate/revise/audit) and
+    // must complete before persisting report HTML. Per-route Astro `config`
+    // is ignored with the shared SSR function: use the adapter-level setting.
+    // Pro Fluid Compute max: 800 seconds. Other routes keep their own guards.
+    maxDuration: 800,
   }),
   integrations: [tailwind()],
   server: {
