@@ -101,7 +101,7 @@ export function buildSyntheticFiles(): SyntheticFile[] {
     { 項目名: 'うつ病', '5年発症率': '1.0%', '10年発症率': '2.1%', 相対リスク比: 0.9 },
   ] });
   put('input', name('Other', '2025_09_02'), env('Other', '2025-09-02', ai(0), { kind: 'ai_prediction' }));
-  put('input', name('Other', '2026_09_02'), env('Other', '2026-09-02', ai(0.4), { kind: 'ai_prediction' }));
+  put('input', name('Other', '2026_09_02'), env('Other', '2026-09-02', ai(0.4), { kind: 'additional_items' }));
   put('input', name('GeneticTestResultData', '2026_10_05'), env('GeneticTestResultData', '2023-05-11', { items: [
     { name: '大腸がん', 倍率: 5, category: '消化器', 発症率: '42.3%' },
     { name: '大腸がん', 倍率: 4.47 },
