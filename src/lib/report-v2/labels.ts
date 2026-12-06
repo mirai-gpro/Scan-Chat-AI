@@ -80,6 +80,7 @@ export const L = {
   sleepTitle: '睡眠・ストレス｜質と時間を記録',
   sleepKeep: '継続したい習慣',
   sleepImprove: '確認・改善したい習慣',
+  sleepActions: '睡眠と休養を記録する',
   questionnaire: 'の問診',
   alcEyebrow: 'LIFESTYLE · ALCOHOL & SMOKING',
   alcTitle: '飲酒・喫煙｜習慣を可視化',

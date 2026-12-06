@@ -48,7 +48,7 @@ export const SHAPE: Node = obj({
     lead: TXT, good: list(TXT, 1, 4), improve: list(TXT, 1, 4),
     activities: list(obj({ group: TXT, name: TXT, description: TXT }), 11, 11),
   }),
-  sleep: obj({ lead: TXT, keep: list(TXT, 1, 4), improve: list(TXT, 1, 4) }),
+  sleep: obj({ lead: TXT, keep: list(TXT, 1, 4), improve: list(TXT, 1, 4), actions: list(TXT, 0, 5) }),
   alcoholSmoking: obj({ commentary: TXT, actions: list(TXT, 2, 5) }),
   healthManagement: obj({ records: list(TXT, 2, 5), nutrition: list(TXT, 2, 5), bring: list(TXT, 2, 5) }),
   checkSheets: obj({ diet: list(TXT, 5, 8), exercise: list(TXT, 5, 12), lifestyle: list(TXT, 5, 8) }),

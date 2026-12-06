@@ -180,6 +180,9 @@ export const DENSITY = {
   menuDescription: 35,
   activityDescription: 50,
   fourWeek: 90,
+  sleepActions: 4,
+  checkDiet: 8,
+  checkLifestyle: 7,
   foodChoices: 5,
 } as const;
 
@@ -194,5 +197,12 @@ export function checkDensity(m: Manuscript): ManuscriptIssue[] {
   m.diet.fourWeek.forEach((x, i) => short(`diet.fourWeek[${i}]`, x, DENSITY.fourWeek, '4週間プランの週の説明'));
   const fc = m.diet.foodChoices.filter((r) => r.text.text).length;
   if (fc < DENSITY.foodChoices) out.push(p('diet.foodChoices', 'too_thin', `食材の選び方が ${fc} 件です。主食・主菜・副菜・飲み物・調理法の ${DENSITY.foodChoices} 件で書いてください`));
+  const n = (ts: EvidenceText[]) => ts.filter((t) => t.text).length;
+  const few = (path: string, ts: EvidenceText[], min: number, what: string) => {
+    if (n(ts) < min) out.push(p(path, 'too_thin', `${what}が ${n(ts)} 件です。見本と同等の情報量にするため ${min} 件以上書いてください`));
+  };
+  few('sleep.actions', m.sleep.actions ?? [], DENSITY.sleepActions, '睡眠・休養の記録できる行動');
+  few('checkSheets.diet', m.checkSheets.diet, DENSITY.checkDiet, '食事のチェック項目');
+  few('checkSheets.lifestyle', m.checkSheets.lifestyle, DENSITY.checkLifestyle, '生活管理のチェック項目');
   return out;
 }
