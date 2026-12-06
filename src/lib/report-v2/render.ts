@@ -239,7 +239,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   if (doc.references.length) {
     const appendix = '<details class="rv2-references"><summary>' + esc(L.references) +
       '</summary><ol class="refs">' + doc.references.map((r) =>
-        '<li>' + esc(r.title) + '</li>').join('') + '</ol></details>';
+        '<li>' + (r.url && /^https?:\/\//.test(r.url) ? '<a href="' + attr(r.url) + '">' + esc(r.title) + '</a>' : esc(r.title)) + '</li>').join('') + '</ol></details>';
     pages[pages.length - 1] = pages[pages.length - 1].replace('</section>', appendix + '</section>');
   }
 
