@@ -146,7 +146,17 @@ export async function geminiTransport(apiKey: string, model: string, onCall?: (r
           finishReason: (res.candidates?.[0] as { finishReason?: string } | undefined)?.finishReason ?? null });
         return extractText(res);
       } catch (e) {
-        onCall?.({ task, ms: Date.now() - t0, ok: false, promptTokens: null, outputTokens: null, thoughtsTokens: null, totalTokens: null, finishReason: null, error: String((e as Error).message ?? e).slice(0, 300) });
+        onCall?.({ task, ms: Date.now() - t0, ok: false, promptTokens: null, outputTokens: null, thoughtsTokens: null, totalTokens: null, finishReason: null, error: (() => {
+          const err = e as Error & { body?: string; status?: number };
+          // Provider 4xx details are essential to identify response-schema
+          // incompatibility. Never log request contents, prompts or API keys.
+          let provider = '';
+          try {
+            const j = JSON.parse(err.body ?? '') as {error?: {message?: string; status?: string}};
+            provider = String(j.error?.status ?? '') + ': ' + String(j.error?.message ?? '');
+          } catch { /* Do not persist unstructured provider responses. */ }
+          return [String(err.message ?? e), provider].filter(Boolean).join(' | ').slice(0, 500);
+        })() });
         throw e;
       }
     },
