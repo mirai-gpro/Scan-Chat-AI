@@ -91,6 +91,7 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
       lead: T('睡眠の質の良さを生かしつつ、時間を記録します。', [id(sleep)]),
       keep: sleep.filter((f) => /質/.test(f.item)).map((f) => T(`${f.item}：${f.value}`, [f.fact_id])),
       improve: sleep.filter((f) => /時間/.test(f.item)).map((f) => T(`${f.item}（${f.value}）を記録して振り返ります。`, [f.fact_id])),
+      actions: ['就寝時刻を記録する', '起床時刻を記録する', '朝の休養感を記録する', '寝る前の過ごし方を記録する'].map((x) => T(x, [id(sleep)])),
     },
     alcoholSmoking: {
       commentary: T(`問診では飲酒は「${alc[0]?.value ?? ''}」、喫煙は「${smk[0]?.value ?? ''}」と回答されています。`, [id(alc), id(smk)]),
@@ -102,9 +103,9 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
       bring: [T(`${jp(ck)}の健診結果票`, [id(cur)]), T('食事・運動・飲酒・睡眠の記録', [el])],
     },
     checkSheets: {
-      diet: ['主食・主菜・副菜をそろえた', '魚を選んだ', '大豆製品を取り入れた', '野菜・海藻を取り入れた', '食事を記録した'].map((x) => T(x, [id(veg)])),
+      diet: ['主食・主菜・副菜をそろえた', '魚を選んだ', '大豆製品を取り入れた', '野菜・海藻を取り入れた', '食事を記録した', '汁物を薄味にした', '間食を控えた', '水分をとった'].map((x) => T(x, [id(veg)])),
       exercise: ['ウォーキング', '速歩', '椅子からの立ち座り', 'かかと上げ', '短いストレッチ'].map((x) => T(x, [id(walk)])),
-      lifestyle: ['就寝時刻を記録', '起床時刻を記録', '飲酒した日と量を記録', '飲まない日を記録', '血圧・体重を記録'].map((x) => T(x, [id(sleep), id(alc)])),
+      lifestyle: ['就寝時刻を記録', '起床時刻を記録', '飲酒した日と量を記録', '飲まない日を記録', '血圧・体重を記録', '休養感を記録', '寝る前の過ごし方を記録'].map((x) => T(x, [id(sleep), id(alc)])),
     },
     review: {
       reflection: ['続けられた回数を確かめる', '難しかった行動の理由を確かめる'].map((x) => T(x, [el])),
@@ -137,6 +138,10 @@ export function stubTransport(mode: StubMode = 'ok'): LlmTransport & { calls: st
       calls.push(u.task);
       if (mode === 'no_response') throw new Error('timeout (stub)');
       if (mode === 'unparsable') return 'not json';
+      if (u.task === 'visual_illustration') {
+        const xs = (u.input as unknown as { illustrations: { slot: string; view_box: string }[] }).illustrations;
+        return JSON.stringify({ illustrations: xs.map((x) => ({ slot: x.slot, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x.view_box}"><rect x="0" y="0" width="800" height="480" fill="#e8dccb"/><circle cx="240" cy="220" r="90" fill="#2a7c80"/></svg>` })) });
+      }
       if (u.task.startsWith('visual_')) return JSON.stringify(stubVisualPlan(u.input as unknown as VisIn));
       if (u.task === 'audit') {
         audits++;

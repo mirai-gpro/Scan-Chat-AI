@@ -12,7 +12,7 @@
 import { currentLabFacts, outOfRange } from './compose';
 import type { EvidenceBundle } from './types';
 
-export const PROMPT_VERSION = 'report-v2-manuscript/1.1';
+export const PROMPT_VERSION = 'report-v2-manuscript/1.2';
 /** 入力の上限 (文字数)。超えたら切り詰めずに失敗させる。 */
 export const MAX_INPUT_CHARS = 600_000;
 
@@ -76,7 +76,7 @@ const RULES = [
   '【見本の情報密度・4週間】diet.fourWeek は4件。各週は日本語110〜170文字・3文で書く。その週に試す具体的な行動、diet.menus に書いた料理名を1〜2品挙げた使い方、週末に振り返る観点を必ず含める。1文だけの要約にしない。',
   '【見本の情報密度・食材】diet.foodChoices は5件 (category は 主食・主菜・副菜・飲み物・調理法 の順)。各 text は日本語30〜60文字で具体的な食材名と選び方を書く。diet.convenience は3件、各25〜45文字で外食・コンビニでの具体的な選び方を書く。',
   '【見本の情報密度・要点】summary.strengths と summary.improvements はそれぞれ3件 (該当が無い場合のみ減らす)。各40〜90文字で、検査値・問診のどの結果かを具体的に名指しする。summary.priority は60〜110文字。diet.focus と diet.good もそれぞれ3件。',
-  '【見本の情報密度・生活】sleep.keep と sleep.improve はそれぞれ3件。alcoholSmoking.actions は4件 (記録できる具体的な行動)。exercise.good と exercise.improve はそれぞれ3件。healthManagement の各欄は3件。review の各欄は3件。',
+  '【見本の情報密度・生活】sleep.keep と sleep.improve はそれぞれ3件。sleep.actions は4件 (就寝・起床・休養感など記録できる具体的な行動を20文字以内で)。alcoholSmoking.actions は4件 (記録できる具体的な行動)。exercise.good と exercise.improve はそれぞれ3件。healthManagement の各欄は3件。review の各欄は3件。',
   '【見本の情報密度・行動とチェック】actions の description は日本語60〜100文字・2文、tracking は記録の仕方を具体的に書く。checkSheets.diet は8件、checkSheets.exercise は exercise.activities の11種目に対応する11件、checkSheets.lifestyle は8件。各項目は「〜した」で記録できる20文字以内の短い文にする。',
   '【根拠IDの厳守】evidence_ids は入力 facts[].fact_id または elith_sections[].evidence_id に実在する文字列だけ。連番の推測で新しい ls-XXX / hc-XXX 等を作らない。裏付けのある根拠がなければ文章を根拠のある内容へ書き換える。',
 ].join('\n');

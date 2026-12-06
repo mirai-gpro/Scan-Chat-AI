@@ -67,7 +67,12 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const vi = doc.visuals?.images ?? {};
   const p: Record<string, string | undefined> = { ...(assets.photos ?? {}), ...vi };
   const charts = (slot: ChartSlot) => (doc.visuals?.charts ?? []).filter((c) => c.slot === slot);
-  const chartHtml = (slot: ChartSlot) => charts(slot).map((c) => renderChart(c, { ai: '%', genetic: L.times, secondaryLabel: L.fiveYear })).join('');
+  const chartHtml = (slot: ChartSlot) => charts(slot).map((c) => renderChart(c, { ai: '%', genetic: L.times, secondaryLabel: L.fiveYear, sub: (sp, it) => {
+    const A = it.attrs ?? {};
+    if (sp.slot === 'ai') return [A.five_year != null ? `${L.fiveYear} ${A.five_year}` : '', A.relative_risk != null ? `${L.relRisk} ${A.relative_risk}${L.times}` : ''].filter(Boolean).join(' ／ ');
+    if (sp.slot === 'genetic') return [A.category ? `${L.category}${A.category}` : '', A.incidence ? `${L.incidence} ${A.incidence}` : ''].filter(Boolean).join(' ／ ');
+    return '';
+  } })).join('');
   const pd = doc.patientDisplay;
   const banners = [
     (doc.generation.model ?? '').startsWith('stub') ? PREVIEW_BANNERS.stub : '',
@@ -206,6 +211,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   pages.push(page(L.sleepEyebrow, L.sleepTitle, m.sleep.lead,
     `${sleepFacts.length ? `<div class="tiles">${sleepFacts.slice(0, 3).map((l) => `<div class="tile ok"><span>${esc(l.question)}</span><b class="sm">${esc(l.answer)}</b><small>${esc(jpDate(doc.lifestyleDate))}${esc(L.questionnaire)}</small></div>`).join('')}</div>` : ''}
     <div class="g2">${card(L.sleepKeep, ul(m.sleep.keep, 'good'))}${card(L.sleepImprove, ul(m.sleep.improve, 'warn'))}</div>
+    ${(m.sleep.actions ?? []).some((a) => a.text) ? `<h2>${esc(L.sleepActions)}</h2><div class="g2 checks">${m.sleep.actions.filter((a) => a.text).map((a) => `<div class="ck"><span class="box"></span>${tx(a)}</div>`).join('')}</div>` : ''}
     ${note(NOTICES.lifestyleSelfReport)}`, p.sleep));
 
   // ── 15 飲酒・喫煙 ──

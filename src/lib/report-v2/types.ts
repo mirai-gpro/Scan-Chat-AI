@@ -156,7 +156,7 @@ export interface Manuscript {
   genetic: { commentary: EvidenceText } | null;
   trends: { commentary: EvidenceText[] };
   exercise: { lead: EvidenceText; good: EvidenceText[]; improve: EvidenceText[]; activities: { group: EvidenceText; name: EvidenceText; description: EvidenceText }[] };
-  sleep: { lead: EvidenceText; keep: EvidenceText[]; improve: EvidenceText[] };
+  sleep: { lead: EvidenceText; keep: EvidenceText[]; improve: EvidenceText[]; actions: EvidenceText[] };
   alcoholSmoking: { commentary: EvidenceText; actions: EvidenceText[] };
   healthManagement: { records: EvidenceText[]; nutrition: EvidenceText[]; bring: EvidenceText[] };
   checkSheets: { diet: EvidenceText[]; exercise: EvidenceText[]; lifestyle: EvidenceText[] };

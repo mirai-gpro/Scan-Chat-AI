@@ -10,17 +10,19 @@ const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
 const fmt = (n: number | null | undefined) => (n == null ? '' : Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 const TEAL = '#2a7c80', BRONZE = '#a8835a', TRACK = '#e4ecea', BAND = '#d6ebe8', INK = '#1d2b33', MUTE = '#7d8585';
 
-export interface ChartUnits { ai: string; genetic: string; secondaryLabel?: string }
+export interface ChartUnits { ai: string; genetic: string; secondaryLabel?: string;
+  /** 棒の下の補足 1 行 (事実の値から組む・文章は書かない)。 */
+  sub?: (spec: ChartSpec, it: ChartItem) => string }
 
 function frame(spec: ChartSpec, inner: string) {
   return `<div class="chart card" data-chart="${esc(spec.slot)}">${spec.title ? `<h3>${esc(spec.title)}</h3>` : ''}${inner}${spec.caption ? `<p class="chart-cap">${esc(spec.caption)}</p>` : ''}</div>`;
 }
 
-function barRow(it: ChartItem, inner: string, value: string, hl: boolean) {
-  return `<div class="cr${hl ? ' hl' : ''}"><span class="cl">${esc(it.label)}</span><svg class="cs" viewBox="0 0 400 26" preserveAspectRatio="none">${inner}</svg><span class="cv">${esc(value)}</span></div>`;
+function barRow(it: ChartItem, inner: string, value: string, hl: boolean, sub = '') {
+  return `<div class="cr${hl ? ' hl' : ''}"><span class="cl">${esc(it.label)}</span><svg class="cs" viewBox="0 0 400 26" preserveAspectRatio="none">${inner}</svg><span class="cv">${esc(value)}</span>${sub ? `<span class="csub">${esc(sub)}</span>` : ''}</div>`;
 }
 
-function barsChart(spec: ChartSpec, suffix: string, secondaryLabel = '') {
+function barsChart(spec: ChartSpec, suffix: string, secondaryLabel = '', sub?: ChartUnits['sub']) {
   const max = Math.max(...spec.items.map((i) => Math.max(i.value, i.secondary ?? 0)), 0) || 1;
   const w = (v: number) => Math.max(3, (v / max) * 392);
   const rows = spec.items.map((it) => {
@@ -36,12 +38,12 @@ function barsChart(spec: ChartSpec, suffix: string, secondaryLabel = '') {
       g += `<rect x="0" y="5" width="${w(it.value)}" height="16" rx="8" fill="${c}"/>`;
     }
     const sec = spec.type === 'paired_hbar' && it.secondary != null && secondaryLabel ? ` / ${secondaryLabel} ${fmt(it.secondary)}${suffix}` : '';
-    return barRow(it, g, `${fmt(it.value)}${suffix}${sec}`, hl);
+    return barRow(it, g, `${fmt(it.value)}${suffix}${sec}`, hl, sub?.(spec, it));
   }).join('');
   return frame(spec, `<div class="crs">${rows}</div>`);
 }
 
-function ratioChart(spec: ChartSpec, suffix: string) {
+function ratioChart(spec: ChartSpec, suffix: string, sub?: ChartUnits['sub']) {
   const vs = spec.items.map((i) => i.value);
   const lo = Math.min(0.5, ...vs), hi = Math.max(1.5, ...vs);
   const x = (v: number) => ((v - lo) / (hi - lo)) * 392 + 4;
@@ -52,7 +54,7 @@ function ratioChart(spec: ChartSpec, suffix: string) {
     const a = Math.min(one, x(it.value)), b = Math.max(one, x(it.value));
     const g = `<rect x="0" y="5" width="400" height="16" rx="8" fill="${TRACK}"/><rect x="${a}" y="5" width="${Math.max(3, b - a)}" height="16" rx="4" fill="${c}"/>`
       + `<line x1="${one}" y1="0" x2="${one}" y2="26" stroke="${INK}" stroke-width="1.5" stroke-dasharray="3 2"/>`;
-    return barRow(it, g, `${fmt(it.value)}${suffix}`, hl);
+    return barRow(it, g, `${fmt(it.value)}${suffix}`, hl, sub?.(spec, it));
   }).join('');
   const axis = `<div class="cr axis"><span class="cl"></span><svg class="cs" viewBox="0 0 400 14" preserveAspectRatio="none"><text x="${one}" y="11" font-size="10" text-anchor="middle" fill="${MUTE}">1.0</text></svg><span class="cv"></span></div>`;
   return frame(spec, `<div class="crs">${rows}${axis}</div>`);
@@ -101,14 +103,16 @@ export function renderChart(spec: ChartSpec, units: ChartUnits): string {
   if (!spec.items.length) return '';
   if (spec.slot === 'trend') return lineChart(spec);
   if (spec.slot === 'health_index') return rangeChart(spec);
-  if (spec.type === 'ratio_hbar') return ratioChart(spec, units.genetic);
-  return barsChart(spec, spec.slot === 'ai' ? units.ai : units.genetic, units.secondaryLabel);
+  if (spec.type === 'ratio_hbar') return ratioChart(spec, units.genetic, units.sub);
+  return barsChart(spec, spec.slot === 'ai' ? units.ai : units.genetic, units.secondaryLabel, units.sub);
 }
 
 export const CHART_CSS = `
 .chart h3 { margin-bottom: 1.5mm; } .chart-cap { color: #5d6668; font-size: 8pt; margin: 2mm 0 0; }
 .crs { display: grid; gap: 1.6mm; } .cr { display: grid; grid-template-columns: 34mm 1fr 30mm; align-items: center; gap: 3mm; }
 .cr .cl { font-weight: 700; font-size: 8.5pt; line-height: 1.3; } .cr .cv { text-align: right; font-weight: 700; font-size: 8.5pt; }
+
+.csub { grid-column: 2 / 4; margin-top: -1.2mm; font-size: 7.5pt; color: #7d8585; }
 .cr.hl .cl, .cr.hl .cv { color: #8a6a43; } .cs { width: 100%; height: 6.5mm; display: block; } .cr.axis .cs { height: 3.5mm; }
 .crs.range .cr { grid-template-columns: 30mm 1fr 34mm; } .crs.range .cv { font-size: 8pt; }
 .cline { width: 100%; height: auto; display: block; }

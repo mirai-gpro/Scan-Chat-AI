@@ -38,7 +38,9 @@ const CHART_TYPES: Record<ChartSlot, ChartType[]> = {
 };
 
 export interface ChartItem { factId: string; label: string; value: number; date: string | null; unit: string;
-  refLow: number | null; refHigh: number | null; secondary: number | null }
+  refLow: number | null; refHigh: number | null; secondary: number | null;
+  /** 補足 (AI 予測の相対リスク比・遺伝子のカテゴリと発症率)。事実の attrs をそのまま写す。 */
+  attrs?: Record<string, string | number | null> }
 export interface ChartSpec {
   slot: ChartSlot; type: ChartType; title: string; caption: string;
   items: ChartItem[]; highlight: string[];
@@ -58,6 +60,8 @@ export interface VisualsTrace {
   images: ImageCallRecord[];
   imagesMs: number;
   imageUsd: number;
+  /** 画像モデルが使えなかった回に、テキスト LLM が描いた SVG イラスト。 */
+  illustration?: { ms: number; made: number; rejected: string[]; error?: string };
 }
 export interface ReportVisuals {
   images: Partial<Record<ImageSlot, string>>;
@@ -88,6 +92,7 @@ const SYSTEM_PLAN = [
   '  - type はその slot の allowed_types から選ぶ。items は候補から選んだ事実で、fact_id・label・value は候補の値を**一字一句そのまま**写す。',
   '  - ai と genetic は値の大きい順に上位 5 件まで、health_index は基準範囲から外れた項目を優先して最大 6 件、trend はその系列の全点を日付順。',
   '  - highlight_fact_ids は読者に特に見てほしい項目 (最大 2 件)。title は 24 字以内、caption は読み方を 1〜2 文 (80 字以内)。',
+  '  - 各 slot の意味: ai = AI疾病予測の10年発症率 (secondary は5年発症率)、genetic = 遺伝子検査の相対リスク倍率 (1.0 が平均)、trend = 1 つの検査項目の過去からの推移、health_index = 今回の健診値が基準範囲のどこにあるか (推移ではない)。title はその意味に合う言葉にする。',
   '  - title・caption に数値を書くときは、その items の value か日付だけ。新しい数値・順位・評価を作らない。診断の断定・恐怖をあおる表現をしない。',
 ].join('\n');
 
@@ -115,7 +120,7 @@ const PLAN_SCHEMA = {
   required: ['images', 'charts'],
 };
 
-type Cand = { fact_id: string; label: string; value: number; unit: string; date: string | null; ref_low: number | null; ref_high: number | null; secondary: number | null };
+type Cand = { fact_id: string; label: string; value: number; unit: string; date: string | null; ref_low: number | null; ref_high: number | null; secondary: number | null; attrs?: Record<string, string | number | null> };
 
 const num = (v: unknown): number | null => {
   const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(/[^\d.\-]/g, '')) : NaN;
@@ -124,7 +129,7 @@ const num = (v: unknown): number | null => {
 const cand = (f: Fact, secondary: number | null = null): Cand | null => {
   const v = num(f.value);
   return v == null ? null : { fact_id: f.factId, label: f.name, value: v, unit: f.unit ?? '', date: f.testDate,
-    ref_low: f.refLow ?? null, ref_high: f.refHigh ?? null, secondary };
+    ref_low: f.refLow ?? null, ref_high: f.refHigh ?? null, secondary, ...(f.attrs ? { attrs: f.attrs } : {}) };
 };
 
 /** グラフに載せてよい事実 (slot ごと)。ここに無い fact_id はグラフに載らない。 */
@@ -154,7 +159,7 @@ function programChart(slot: ChartSlot, cs: Cand[], issues: string[]): ChartSpec 
   return { slot, type: CHART_TYPES[slot][0], title: '', caption: '', items: sorted.map(toItem), highlight: [], origin: 'program', issues };
 }
 const toItem = (c: Cand): ChartItem => ({ factId: c.fact_id, label: c.label, value: c.value, date: c.date, unit: c.unit,
-  refLow: c.ref_low, refHigh: c.ref_high, secondary: c.secondary });
+  refLow: c.ref_low, refHigh: c.ref_high, secondary: c.secondary, ...(c.attrs ? { attrs: c.attrs } : {}) });
 
 type RawChart = { slot?: string; series?: string; type?: string; title?: string; caption?: string;
   items?: { fact_id?: string; label?: string; value?: number }[]; highlight_fact_ids?: string[] };
@@ -172,7 +177,10 @@ export function checkChart(raw: RawChart, pool: Cand[]): { issues: string[]; spe
     const c = it.fact_id ? byId.get(it.fact_id) : undefined;
     if (!c) { issues.push(`${slot}: fact_id ${it.fact_id} is not a chart candidate`); continue; }
     if (typeof it.value !== 'number' || Math.abs(it.value - c.value) > 1e-9) issues.push(`${slot}: value of ${c.fact_id} must be ${c.value} (got ${it.value})`);
-    if ((it.label ?? '').trim() !== c.label) issues.push(`${slot}: label of ${c.fact_id} must be "${c.label}"`);
+    const lbl = (it.label ?? '').trim();
+    const dateDigits = (x: string) => (x.normalize('NFKC').match(/\d+/g) ?? []).map(Number).join('-');
+    const dateOk = slot === 'trend' && !!c.date && dateDigits(lbl).length > 0 && c.date.split('-').map(Number).join('-').startsWith(dateDigits(lbl));
+    if (lbl !== c.label && !dateOk) issues.push(`${slot}: label of ${c.fact_id} must be "${c.label}"${slot === 'trend' ? ` or its date ${c.date}` : ''}`);
     items.push(toItem(c));
   }
   if (!items.length) issues.push(`${slot}: no items`);
@@ -319,7 +327,7 @@ export async function generateVisuals(doc: ReportV2Document, llm: LlmTransport, 
         } catch (e) {
           const err = e as Error & { model?: string; api?: ImageCallRecord['api'] };
           trace.images.push({ slot, model: err.model ?? '', api: err.api ?? 'interactions', ms: Date.now() - s, ok: false, bytes: null, outBytes: null,
-            usdEstimate: null, error: String(err.message ?? e).slice(0, 300) });
+            usdEstimate: null, error: String(err.message ?? e).slice(0, 1600) });
         }
       }
     };
@@ -336,6 +344,29 @@ export async function generateVisuals(doc: ReportV2Document, llm: LlmTransport, 
     }
   }
   trace.imagesMs = Date.now() - ti;
+  // 画像モデルが 1 枚も作れなかった (権限・割り当て・障害) 回は、テキスト LLM にイラストを SVG で描かせる。
+  // 固定素材へは落とさない。描けなかった枠は空のまま。
+  if (prompts.size && !Object.keys(images).length) {
+    const t2 = Date.now();
+    const rejected: string[] = [];
+    let made = 0; let error: string | undefined;
+    const slots = [...prompts];
+    const halves = [slots.filter(([k]) => k.startsWith('act_')), slots.filter(([k]) => !k.startsWith('act_'))].filter((h) => h.length);
+    await Promise.all(halves.map(async (h) => {
+      try {
+        const raw = await llm.generate(SYSTEM_ILLUSTRATE, JSON.stringify({ task: 'visual_illustration',
+          input: { illustrations: h.map(([slot, prompt]) => ({ slot, view_box: VIEWBOX[ASPECT[slot]], scene: prompt })) } }), ILLUSTRATE_SCHEMA);
+        const j = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, '')) as { illustrations?: { slot?: string; svg?: string }[] };
+        for (const x of j.illustrations ?? []) {
+          if (!x.slot || !prompts.has(x.slot as ImageSlot) || images[x.slot as ImageSlot]) continue;
+          const clean = sanitizeSvg(x.svg ?? '');
+          if (!clean) { rejected.push(x.slot); continue; }
+          images[x.slot as ImageSlot] = `data:image/svg+xml;base64,${Buffer.from(clean).toString('base64')}`; made++;
+        }
+      } catch (e) { error = String(e instanceof Error ? e.message : e).slice(0, 200); }
+    }));
+    trace.illustration = { ms: Date.now() - t2, made, rejected, ...(error ? { error } : {}) };
+  }
   trace.imageUsd = Math.round(trace.images.reduce((s, r) => s + (r.ok ? r.usdEstimate ?? 0 : 0), 0) * 10000) / 10000;
   return { images, charts, trace };
 }
@@ -402,9 +433,9 @@ export function geminiImageClient(apiKey: string, models: string[], timeoutMs = 
       const errors: string[] = [];
       for (const model of models) for (const api of ['interactions', 'generateContent'] as const) {
         try { const r = await once(model, api, prompt, aspect); chosen = { model, api }; return r; }
-        catch (e) { errors.push(`${model}/${api}: ${String((e as Error).message).slice(0, 120)}`); tried.push(model); }
+        catch (e) { errors.push(`${model}/${api}: ${String((e as Error).message).slice(0, 160)}`); tried.push(model); }
       }
-      throw Object.assign(new Error(errors.join(' || ').slice(0, 900)), { model: models.join(','), api: 'interactions' as const });
+      throw Object.assign(new Error(errors.join(' || ').slice(0, 1600)), { model: models.join(','), api: 'interactions' as const });
     },
   };
 }
@@ -414,4 +445,42 @@ export function imageModels(): string[] {
   const env = (import.meta as { env?: Record<string, string | undefined> }).env?.REPORT_V2_IMAGE_MODEL ?? process.env.REPORT_V2_IMAGE_MODEL;
   const base = ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
   return [...new Set([...(env ? [env] : []), ...base])];
+}
+
+const VIEWBOX: Record<'4:3' | '1:1' | '16:9', string> = { '4:3': '0 0 640 480', '1:1': '0 0 480 480', '16:9': '0 0 800 450' };
+const SYSTEM_ILLUSTRATE = [
+  'あなたは健康報告書のイラストレーターです。各 scene の内容を、指定の view_box の SVG イラストとして描きます。',
+  '柔らかいフラットイラスト。背景色で全面を塗り、ティール (#2a7c80 系)・温かいベージュ (#e8dccb 系)・やわらかな緑やオレンジを使い、紙面全体で色調をそろえる。',
+  '食事なら器と料理、運動なら公園の道や靴、睡眠なら寝室と月、飲酒なら水の入ったグラス、健康管理なら手帳と血圧計など、場面が一目で分かる具体物を5〜15個の図形の組み合わせで描く。人物は描かない。',
+  '使ってよい要素は svg, g, rect, circle, ellipse, path, polygon, polyline, line, defs, linearGradient, radialGradient, stop だけ。text・image・script・style・外部参照・イベント属性は使わない。文字や数字を描かない。',
+  '1 つの svg は 3500 文字以内。xmlns="http://www.w3.org/2000/svg" と指定の viewBox を付ける。',
+].join('\n');
+const ILLUSTRATE_SCHEMA = {
+  type: 'object',
+  properties: { illustrations: { type: 'array', items: { type: 'object', properties: { slot: { type: 'string' }, svg: { type: 'string' } }, required: ['slot', 'svg'] } } },
+  required: ['illustrations'],
+};
+const SVG_TAGS = new Set(['svg', 'g', 'rect', 'circle', 'ellipse', 'path', 'polygon', 'polyline', 'line', 'defs', 'lineargradient', 'radialgradient', 'stop']);
+const SVG_ATTRS = new Set(['xmlns', 'viewbox', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'd', 'points',
+  'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'fill-opacity', 'stroke-opacity', 'transform', 'id',
+  'offset', 'stop-color', 'stop-opacity', 'gradienttransform', 'gradientunits', 'preserveaspectratio', 'fill-rule']);
+/** LLM が書いた SVG を許可リストで検査する。合わなければ null (直して使うことはしない)。 */
+export function sanitizeSvg(svg: string): string | null {
+  const s = svg.trim();
+  if (!/^<svg[\s>]/i.test(s) || !/<\/svg>\s*$/i.test(s) || s.length > 12000) return null;
+  const re = /<(\/?)([a-zA-Z][\w:-]*)((?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g;
+  let last = 0; let m: RegExpExecArray | null;
+  while ((m = re.exec(s))) {
+    if (s.slice(last, m.index).trim()) return null; // 要素の外に文字 (= テキスト) を置かない
+    last = re.lastIndex;
+    if (!SVG_TAGS.has(m[2].toLowerCase())) return null;
+    for (const a of m[3].matchAll(/([\w:-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) {
+      const name = a[1].toLowerCase(); const val = a[3] ?? a[4] ?? '';
+      if (!SVG_ATTRS.has(name)) return null;
+      if (/[<>]|javascript:|data:|@import/i.test(val)) return null;
+      if (/url\(/i.test(val) && !/^url\(#[\w-]+\)$/.test(val.trim())) return null;
+    }
+  }
+  if (s.slice(last).trim()) return null;
+  return s;
 }

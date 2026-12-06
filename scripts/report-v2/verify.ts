@@ -23,7 +23,7 @@ import { L } from '../../src/lib/report-v2/labels';
 import { NOTICE_STATUS, PREVIEW_BANNERS } from '../../src/lib/report-v2/notices';
 import type { EvidenceText } from '../../src/lib/report-v2/types';
 import { stubImageClient, stubTransport, type StubMode } from './stub-llm';
-import { checkChart, findImage } from '../../src/lib/report-v2/visuals';
+import { checkChart, findImage, sanitizeSvg } from '../../src/lib/report-v2/visuals';
 import { buildSyntheticFiles, MemorySource } from '../../src/lib/report-v2/synthetic-fixture';
 import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
@@ -239,6 +239,12 @@ async function main() {
       const vfail = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
         displayName: 'x', synthetic: true, llm: stubTransport('ok'), visuals: { imageClient: { generate: async () => { throw new Error('down'); } } } });
       ok(vfail.generation.status === 'complete_pending_approval' && !!vfail.html && !(vfail.html ?? '').includes('data:image/jpeg'), '⑮ 画像生成が落ちても報告書は止めない (固定素材にも落とさない)');
+      ok((vfail.html ?? '').includes('data:image/svg+xml') && (vfail.document?.visuals?.trace.illustration?.made ?? 0) === 11, '⑮ 画像モデルが使えない回はテキスト LLM が SVG イラストを描く');
+      ok(sanitizeSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect x="0" y="0" width="10" height="10" fill="url(#g)"/></svg>') !== null
+        && sanitizeSvg('<svg><script>alert(1)</script></svg>') === null && sanitizeSvg('<svg><text x="1" y="1">A</text></svg>') === null
+        && sanitizeSvg('<svg><rect onload="x()"/></svg>') === null && sanitizeSvg('<svg><rect fill="url(https://x/a)"/></svg>') === null, '⑮ SVG は許可リスト外 (script・text・イベント・外部参照) を拒否');
+      ok(checkChart({ slot: 'trend', type: 'line', title: '尿酸の推移', caption: '', items: [{ fact_id: 't1', label: '2025/12', value: 7 }] },
+        [{ fact_id: 't1', label: '尿酸', value: 7, unit: 'mg/dL', date: '2025-12-25', ref_low: null, ref_high: 7, secondary: null }]).issues.length === 0, '⑮ 推移の点は日付ラベルでもよい');
     }
 
     // ⑬ V1 を変えていない
