@@ -12,6 +12,8 @@ import { fillMissingPhotos, runImageProbe } from '../../../lib/report-v2/image-p
 import { runSyntheticOnce } from '../../../lib/report-v2/synthetic-run';
 import { rerenderStored } from '../../../lib/report-v2/rerender';
 import { runReproduceOnce } from '../../../lib/report-v2/reproduce-run';
+import { preflightGate } from '../../../lib/report-v2/gemini-preflight';
+import { REPORT_V2_DEFAULT_MODEL } from '../../../lib/report-v2/llm';
 import { buildSyntheticFiles, MemorySource } from '../../../lib/report-v2/synthetic-fixture';
 
 export const prerender = false;
@@ -123,7 +125,12 @@ export const GET: APIRoute = async ({request}) => {
   // 画像は文章と切り離す (発注者指示 2026-12-06): まず 1 枚だけの probe。通ったら写真の欠けだけを埋める。
   // 組版を変えた配備では、保存済みの報告書を組版だけ作り直す (文章・写真・グラフは再生成しない)。
   // 実データの見本再現 (発注者指示 2026-12-06): 固定した 1 受領世代を、コミットごとに 1 回だけ。
-  const reproduce = await runReproduceOnce(db).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }));
+  // 先に本番キーで最小の 1 回 (患者データなし) を確かめ、200 のときだけ実データを生成する (429 で空振りしない)。
+  const gate = await preflightGate(db, import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL)
+    .catch((e) => ({ ok: false, result: null, cached: false, error: String(e).slice(0, 120) }));
+  const reproduce = gate.ok
+    ? await runReproduceOnce(db).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
+    : { status: 'blocked_by_gemini_preflight', preflight_status: gate.result?.status ?? null };
   if (['ready', 'needs_review', 'failed'].includes(String(reproduce.status))) return json({ ok: true, status: 'reproduce_ran', reproduce });
   const rerendered = await rerenderStored(db, { limit: 3, sourceFor: async (r) =>
     r.source_key.startsWith('synthetic:') ? new MemorySource(buildSyntheticFiles())
