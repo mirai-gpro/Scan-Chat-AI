@@ -63,6 +63,8 @@ export const L = {
   foodTitle: '食事｜食材の選び方',
   menuEyebrow: 'FOOD EXAMPLES',
   menuTitle: '具体的なメニュー例',
+  menuTitleFront: '具体的なメニュー例｜前半',
+  menuTitleBack: '具体的なメニュー例｜後半',
   fourEyebrow: 'DIET · FOUR-WEEK PLAN',
   fourTitle: '4週間の食事改善プラン',
   weekN: '第',
