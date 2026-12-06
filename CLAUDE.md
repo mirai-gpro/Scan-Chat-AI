@@ -1573,6 +1573,10 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
   **文章の生成・再編集・監査はやり直さない**。写真の指示文は `document.visuals.prompts` に保存 (旧い回は指示文だけ 1 回 LLM に書かせる)。
   **コミットごとの全面再生成は中止** (生成済みの合成報告書があれば再利用)。画像の鍵は `GEMINI_IMAGE_API_KEY` があればそれ、無ければ
   `GEMINI_API_KEY` (文章用は変えない)。読み出し `GET /api/report-v2/synthetic-latest?probe=1` (`&format=html` で成功した 1 枚)。
+- **【2026-12-06 画像は OpenAI・文章は Gemini・発注者指示】** Google の画像は鍵のプロジェクトが無料枠扱い (quotaId `…-FreeTier`) で 429 のため、
+  画像は `OPENAI_API_KEY` の `POST /v1/images/generations` (`openai-image.ts`・`gpt-image-2` → `gpt-image-1.5` → `gpt-image-1-mini`・medium・jpeg) を先に使い、
+  通らない回だけ Gemini (`reportImageClient()`・合成/実受領/写真だけの再生成とも同じ口)。**送る文は `safeImagePrompt` を通す** (数字・日本語・検査/病名/医療の語を
+  含めば枠ごとの一般描写へ置き換え = 氏名・検査値・病歴・UID を送らない)。認証・残高は 1 回で止める。費用は usage のトークンから ($5/$8/$30 per 1M)。
 - **未実装**: 実 LLM での品質・費用・時間の実測 / ジョブ/DB 永続化/管理プレビュー/承認・公開・V1 切替
   (V2 はまだどこにも公開されない)・見本 HTML の CSS/写真の取り込み・本番 PDF 方式 (S-3)・注意書きの承認。
 

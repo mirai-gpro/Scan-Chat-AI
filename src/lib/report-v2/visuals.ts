@@ -53,7 +53,7 @@ export interface ChartSpec {
 }
 
 export interface ImageCallRecord {
-  slot: string; model: string; api: 'interactions' | 'generateContent' | 'predict'; ms: number; ok: boolean;
+  slot: string; model: string; api: 'interactions' | 'generateContent' | 'predict' | 'openai'; ms: number; ok: boolean;
   bytes: number | null; outBytes: number | null; usdEstimate: number | null; error?: string;
 }
 export interface VisualsTrace {
@@ -78,7 +78,7 @@ export interface ReportVisuals {
 
 /** 画像を 1 枚作る口 (本番 = `geminiImageClient`、試験 = スタブ)。 */
 export interface ImageClient {
-  generate(prompt: string, aspect: '4:3' | '1:1' | '16:9'): Promise<{ bytes: Uint8Array; mime: string; model: string; api: ImageCallRecord['api'] }>;
+  generate(prompt: string, aspect: '4:3' | '1:1' | '16:9'): Promise<{ bytes: Uint8Array; mime: string; model: string; api: ImageCallRecord['api']; usd?: number | null }>;
 }
 
 /** 公開価格表 (1K 画像 1 枚あたり USD・2026-05-20 版)。表に無いモデルは null (推定しない)。 */
@@ -333,6 +333,27 @@ export async function generateVisuals(doc: ReportV2Document, llm: LlmTransport, 
   return { images, prompts: savedPrompts, charts, trace };
 }
 
+/** 枠ごとの一般的な描写 (LLM の指示文が安全条件を満たさないときに代わりに送る。個人の情報を含まない)。 */
+export const GENERIC_PHOTO: Record<ImageSlot, string> = {
+  act_diet: 'A balanced Japanese home-cooked meal on a wooden table: grilled fish, vegetables, miso soup and rice.',
+  act_exercise: 'A pair of walking shoes and a water bottle on a quiet park path in the morning.',
+  act_sleep: 'A calm, tidy bedroom with soft bedding and warm evening light.',
+  act_alcohol: 'A glass of sparkling water with lemon and a cup of green tea on a table.',
+  act_checkup: 'A notebook, a pen and a home blood pressure monitor on a desk by a window.',
+  diet: 'An overhead view of several healthy Japanese dishes with vegetables, fish and tofu.',
+  food: 'Fresh vegetables, mushrooms, seaweed, tofu and fish arranged on a kitchen counter.',
+  exercise: 'A middle-aged person seen from behind, walking briskly along a riverside path.',
+  sleep: 'A bedside table with a reading lamp and a book in a quiet bedroom at night.',
+  alcohol: 'A dinner table with tea and water in glasses instead of alcohol.',
+  checkup: 'A personal health notebook and a calendar on a desk, morning light.',
+};
+const UNSAFE = /\d|[^\x00-\x7F]|patient|diagnos|disease|cholesterol|glucose|diabet|cancer|tumou?r|blood|lipid|liver|kidney|renal|hepat|uric|gene|genetic|risk|hospital|doctor|clinic|medic|pill|drug|syringe|inject|surgery|mg\/|mmol|name\b/i;
+/** 画像 API へ送る文の安全条件: 英語の一般的な描写だけ (数字・日本語・病名・検査・医療の語を含まない)。満たさなければ枠の一般描写に置き換える。 */
+export function safeImagePrompt(slot: ImageSlot, prompt: string): string {
+  const p = prompt.trim();
+  return p && !UNSAFE.test(p) ? p : GENERIC_PHOTO[slot];
+}
+
 /**
  * 指示文の決まった枠だけ写真を作る (文章・グラフには触れない)。
  * 最初の 1 枚で使えるモデル・API を確かめてから並行にする (全滅する組み合わせで並行に叩かない)。
@@ -347,11 +368,11 @@ export async function generatePhotos(prompts: Map<ImageSlot, string>, client: Im
       const [slot, prompt] = job;
       const s = Date.now();
       try {
-        const img = await client.generate(prompt + IMAGE_STYLE, ASPECT[slot]);
+        const img = await client.generate(safeImagePrompt(slot, prompt) + IMAGE_STYLE, ASPECT[slot]);
         const uri = await toDataUri(img.bytes, img.mime, PX[ASPECT[slot]]);
         images[slot] = uri;
         records.push({ slot, model: img.model, api: img.api, ms: Date.now() - s, ok: true, bytes: img.bytes.length,
-          outBytes: uri.length, usdEstimate: IMAGE_USD[img.model] ?? null });
+          outBytes: uri.length, usdEstimate: img.usd ?? IMAGE_USD[img.model] ?? null });
       } catch (e) {
         const err = e as Error & { model?: string; api?: ImageCallRecord['api'] };
         records.push({ slot, model: err.model ?? '', api: err.api ?? 'interactions', ms: Date.now() - s, ok: false, bytes: null, outBytes: null,

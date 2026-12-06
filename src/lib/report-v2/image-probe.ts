@@ -18,6 +18,7 @@ import { geminiTransport, REPORT_V2_DEFAULT_MODEL } from './llm';
 import { generatePhotos, geminiImageClient, imageModels, listImageModels, planImagePrompts, PHOTO_ASPECT,
   type ImageClient, type ImageSlot, type PhotoPrompt } from './visuals';
 import { SYN_UID } from './synthetic-fixture';
+import { openAiImageClient, OPENAI_IMAGE_MODELS } from './openai-image';
 import type { ReportV2Document } from './types';
 
 export const PROBE_RETRY_MS = 60 * 60 * 1000;
@@ -31,6 +32,38 @@ export function imageKey(): { key: string; source: 'GEMINI_IMAGE_API_KEY' | 'GEM
   if (img) return { key: img, source: 'GEMINI_IMAGE_API_KEY' };
   const txt = env('GEMINI_API_KEY');
   return txt ? { key: txt, source: 'GEMINI_API_KEY' } : null;
+}
+
+/**
+ * 報告書の写真に使う画像クライアント (発注者指示 2026-12-06: 画像は OpenAI、文章は Gemini)。
+ * `OPENAI_API_KEY` があれば OpenAI を先に使い、通らない回だけ Gemini を試す。どちらも無ければ null。
+ */
+export async function reportImageClient(): Promise<{ client: ImageClient & { attempts: unknown[] }; source: string } | null> {
+  const env = (k: string) => (import.meta as { env?: Record<string, string | undefined> }).env?.[k] || process.env[k];
+  const oa = env('OPENAI_API_KEY');
+  const g = imageKey();
+  const gem = g ? geminiImageClient(g.key, imageModels(await listImageModels(g.key).then((v) => (Array.isArray(v) ? v.map((m) => m.name) : [])))) : null;
+  if (!oa) return gem && g ? { client: gem, source: g.source } : null;
+  const openai = openAiImageClient(oa, openAiModels());
+  const attempts: unknown[] = [];
+  let openaiDown = '';
+  const client = {
+    attempts,
+    async generate(prompt: string, aspect: '4:3' | '1:1' | '16:9') {
+      if (!openaiDown) {
+        try { const r = await openai.generate(prompt, aspect); attempts.splice(0, attempts.length, ...openai.attempts, ...(gem?.attempts ?? [])); return r; }
+        catch (e) { attempts.splice(0, attempts.length, ...openai.attempts, ...(gem?.attempts ?? [])); if (!gem || /openai_stopped/.test(String((e as Error).message))) { if (!gem) throw e; openaiDown = String((e as Error).message); } else throw e; }
+      }
+      const r = await gem!.generate(prompt, aspect);
+      attempts.splice(0, attempts.length, ...openai.attempts, ...gem!.attempts);
+      return r;
+    },
+  };
+  return { client, source: 'OPENAI_API_KEY' };
+}
+function openAiModels(): string[] {
+  const m = (import.meta as { env?: Record<string, string | undefined> }).env?.REPORT_V2_OPENAI_IMAGE_MODEL || process.env.REPORT_V2_OPENAI_IMAGE_MODEL;
+  return [...new Set([...(m ? [m] : []), ...OPENAI_IMAGE_MODELS])];
 }
 
 const deployment = () => String(process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 40);
@@ -47,8 +80,9 @@ export function probeDue(last: ProbeRow | null, dep: string, keySource: string, 
 
 /** 1 枚だけ作る。結果を行に残し、成功したかを返す。 */
 export async function runImageProbe(db: any, client?: ImageClient & { attempts?: unknown[] }): Promise<Record<string, unknown>> {
-  const k = imageKey();
-  if (!k) return { status: 'gemini_not_configured' };
+  const picked = client ? { client, source: 'test' } : await reportImageClient();
+  if (!picked) return { status: 'image_not_configured' };
+  const k = { source: picked.source };
   const dep = deployment();
   const { data: last, error } = await db.from('report_v2_versions').select('status,started_at,generation')
     .eq('diagnostic_user_id', SYN_UID).like('source_key', 'image-probe:%')
@@ -62,12 +96,12 @@ export async function runImageProbe(db: any, client?: ImageClient & { attempts?:
     attempt_count: 1, started_at: start, generation: { deployment: dep, key_source: k.source } }).select('id').maybeSingle();
   if (claim.error || !claim.data) return { status: 'lost_claim' };
 
-  const visible = client ? [] : await listImageModels(k.key);
-  const c = client ?? geminiImageClient(k.key, imageModels(Array.isArray(visible) ? visible.map((m) => m.name) : []));
+  const visible: unknown[] = [];
+  const c = picked.client;
   const { images, records } = await generatePhotos(new Map([['diet' as ImageSlot, PROBE_PROMPT]]), c, 1);
   const rec = records[0];
   const attempts = (c as { attempts?: Record<string, unknown>[] }).attempts ?? [];
-  const last429 = [...attempts].reverse().find((a) => a.status === 429) as Record<string, unknown> | undefined;
+  const last429 = [...attempts].reverse().find((a) => a.status === 429 && a.api !== 'openai') as Record<string, unknown> | undefined;
   const ok = !!images.diet;
   const probe = {
     deployment: dep, key_source: k.source, ok,
@@ -76,7 +110,6 @@ export async function runImageProbe(db: any, client?: ImageClient & { attempts?:
     quota: last429 ? { quota_id: last429.quotaId ?? null, quota_metric: last429.quotaMetric ?? null, quota_value: last429.quotaValue ?? null,
       tier: last429.tier ?? null, consumer_project: last429.consumerProject ?? null, quota_dimensions: last429.quotaDimensions ?? null,
       reason: last429.reason ?? null, message: last429.message ?? null } : null,
-    visible_models: Array.isArray(visible) ? visible.map((m) => m.name) : visible,
     attempts,
     error: ok ? null : rec?.error?.slice(0, 400) ?? null,
   };
@@ -124,8 +157,9 @@ export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; l
   if (claim.error || !claim.data) return { status: 'lost_claim' };
   const t0 = Date.now();
   try {
-    const k = imageKey();
-    if (!k && !opts.client) throw new Error('gemini_not_configured');
+    const picked = opts.client ? { client: opts.client, source: 'test' } : await reportImageClient();
+    if (!picked) throw new Error('image_not_configured');
+    const k = { source: picked.source };
     let planned = false;
     if (missing.some((s) => !prompts[s])) {
       const txt = (import.meta as { env?: Record<string, string | undefined> }).env?.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
@@ -135,8 +169,7 @@ export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; l
       planned = true;
     }
     const jobs = new Map(missing.filter((s) => prompts[s]).map((s) => [s, prompts[s]!.prompt] as [ImageSlot, string]));
-    const visible = opts.client ? [] : await listImageModels(k!.key);
-    const client = opts.client ?? geminiImageClient(k!.key, imageModels(Array.isArray(visible) ? visible.map((m) => m.name) : []));
+    const client = picked.client;
     const { images, records } = await generatePhotos(jobs, client, 4);
     doc.visuals.images = { ...filled, ...images };
     doc.visuals.prompts = prompts as Partial<Record<ImageSlot, PhotoPrompt>>;
@@ -153,7 +186,7 @@ export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; l
     const status = gen.status === 'complete_pending_approval' ? 'ready' : 'needs_review';
     const now = new Date().toISOString();
     const fills = [...((row.generation as { photo_fills?: unknown[] } | null)?.photo_fills ?? []),
-      { at: now, key_source: k?.source ?? 'stub', planned_prompts: planned, requested: missing.length, generated: Object.keys(images).length,
+      { at: now, key_source: k.source, planned_prompts: planned, requested: missing.length, generated: Object.keys(images).length,
         ms: Date.now() - t0, usd_estimate: Math.round(records.reduce((s, r) => s + (r.ok ? r.usdEstimate ?? 0 : 0), 0) * 10000) / 10000,
         models: [...new Set(records.filter((r) => r.ok).map((r) => `${r.model}/${r.api}`))],
         errors: records.filter((r) => !r.ok).map((r) => `${r.slot}: ${String(r.error).slice(0, 160)}`).slice(0, 4) }];

@@ -22,6 +22,8 @@ import { walkTexts } from '../../src/lib/report-v2/manuscript';
 import { renderReportV2 } from '../../src/lib/report-v2/render';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { L } from '../../src/lib/report-v2/labels';
+import { classifyOpenAiError, openAiImageClient, openAiImageUsd } from '../../src/lib/report-v2/openai-image';
+import { safeImagePrompt, generatePhotos } from '../../src/lib/report-v2/visuals';
 import { fillMissingPhotos, probeDue, runImageProbe, statusAfterPhotos, PROBE_RETRY_MS } from '../../src/lib/report-v2/image-probe';
 import { NOTICE_STATUS, PREVIEW_BANNERS } from '../../src/lib/report-v2/notices';
 import type { EvidenceText } from '../../src/lib/report-v2/types';
@@ -375,6 +377,32 @@ async function main() {
           ok(!JSON.stringify(row).includes('"k"') && !JSON.stringify(row).includes('x-goog-api-key'), '⑰ probe の記録に鍵を含めない');
         } finally { globalThis.fetch = realFetch; if (hadKey === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = hadKey; }
 
+        // ⑱ OpenAI の画像: モデルの切替・同じ失敗で総当たりしない・送る文は一般的な描写だけ
+        ok(safeImagePrompt('diet', 'Grilled fish and vegetables on a wooden table') === 'Grilled fish and vegetables on a wooden table', '⑱ 一般的な描写はそのまま送る');
+        ok(!/\d|[^\x00-\x7F]|cholesterol/i.test(safeImagePrompt('diet', 'A 56-year-old patient with high LDL cholesterol 160 eats 鮭')), '⑱ 数字・日本語・検査の語を含む指示文は一般描写へ置き換える');
+        ok(classifyOpenAiError(401, '{"error":{"code":"invalid_api_key","message":"Incorrect API key"}}').cause === 'authentication'
+          && classifyOpenAiError(429, '{"error":{"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details."}}').cause === 'quota_or_balance'
+          && classifyOpenAiError(403, '{"error":{"message":"Your organization must be verified to use the model gpt-image-2."}}').cause === 'organization_verification'
+          && classifyOpenAiError(404, '{"error":{"code":"model_not_found","message":"The model does not exist"}}').cause === 'model_unavailable', '⑱ OpenAI の失敗を 認証・残高・組織認証・モデル に分ける');
+        ok(openAiImageUsd('gpt-image-2', '1:1', 'medium', { input_tokens: 100, input_tokens_details: { text_tokens: 100, image_tokens: 0 }, output_tokens: 1000 }) === 0.0305, '⑱ gpt-image-2 の費用は usage のトークンから');
+        {
+          const realFetch2 = globalThis.fetch; const sent: any[] = [];
+          const jpeg = Buffer.alloc(400, 1).toString('base64');
+          globalThis.fetch = (async (_u: any, init: any) => { const b = JSON.parse(init.body); sent.push(b);
+            if (b.model === 'gpt-image-2') return new Response('{"error":{"code":"model_not_found","message":"The model gpt-image-2 does not exist"}}', { status: 404 });
+            return new Response(JSON.stringify({ data: [{ b64_json: jpeg }] }), { status: 200 }); }) as typeof fetch;
+          try {
+            const oc = openAiImageClient('sk-test');
+            const r = await generatePhotos(new Map([['diet', 'A 56 year old patient eats salmon'], ['sleep', 'A calm bedroom at night']] as any), oc, 2);
+            ok(Object.keys(r.images).length === 2 && sent.filter((b) => b.model === 'gpt-image-2').length === 1 && sent.at(-1).model === 'gpt-image-1.5', '⑱ 使えないモデルは 1 回で外し次のモデルへ');
+            ok(sent.every((b) => !/\d{2}|patient/i.test(b.prompt)) && sent.every((b) => b.quality === 'medium'), '⑱ OpenAI へ送る文に年齢・患者の語を含めない (medium)');
+            sent.length = 0;
+            globalThis.fetch = (async (_u: any, init: any) => { sent.push(JSON.parse(init.body)); return new Response('{"error":{"code":"insufficient_quota","message":"billing"}}', { status: 429 }); }) as typeof fetch;
+            const oc2 = openAiImageClient('sk-test');
+            const r2 = await generatePhotos(new Map([['diet', 'Salmon'], ['sleep', 'Bedroom'], ['food', 'Vegetables']] as any), oc2, 2);
+            ok(Object.keys(r2.images).length === 0 && sent.length === 1, '⑱ 残高不足は 1 回で止める (同じエラーを繰り返さない)');
+          } finally { globalThis.fetch = realFetch2; }
+        }
         // 写真だけの再生成: 文章は 1 文字も変えず、LLM も呼ばない
         const noImg = await runReportV2(new MemorySource(buildSyntheticFiles()), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29',
           pins: { HealthCheckupData: '2025_12_25', HealthAgeData: '2025_12_25', Other: '2026_09_02', GeneticTestResultData: '2026_10_05', LifestyleQuestionnaireData: '2026_10_05' },
