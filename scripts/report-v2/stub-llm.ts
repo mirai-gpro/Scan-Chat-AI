@@ -141,10 +141,6 @@ export function stubTransport(mode: StubMode = 'ok'): LlmTransport & { calls: st
       calls.push(u.task);
       if (mode === 'no_response') throw new Error('timeout (stub)');
       if (mode === 'unparsable') return 'not json';
-      if (u.task === 'visual_illustration') {
-        const xs = (u.input as unknown as { illustrations: { slot: string; view_box: string }[] }).illustrations;
-        return JSON.stringify({ illustrations: xs.map((x) => ({ slot: x.slot, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x.view_box}"><rect x="0" y="0" width="800" height="480" fill="#e8dccb"/><circle cx="240" cy="220" r="90" fill="#2a7c80"/></svg>` })) });
-      }
       if (u.task.startsWith('visual_')) return JSON.stringify(stubVisualPlan(u.input as unknown as VisIn));
       if (u.task === 'audit') {
         audits++;

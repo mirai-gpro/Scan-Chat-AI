@@ -5,7 +5,7 @@
  * source_key=synthetic:<commit>:<model> で保存し、/api/report-v2/synthetic-latest で読む。
  */
 import { runReportV2 } from './pipeline';
-import { geminiImageClient, imageModels } from './visuals';
+import { geminiImageClient, imageModels, listImageModels } from './visuals';
 import { geminiTransport, inputCoverage, type LlmCallRecord } from './llm';
 import { buildSyntheticFiles, MemorySource, SYN_UID } from './synthetic-fixture';
 
@@ -41,10 +41,13 @@ export async function runSyntheticOnce(db: any): Promise<Record<string, unknown>
   const t0 = Date.now();
   try {
     const llm = await geminiTransport(apiKey, model, (c) => calls.push(c));
+    // 画像の権限・課金・割り当ての診断: この鍵で見える画像モデルを先に引き、候補に足す
+    const visible = await listImageModels(apiKey);
+    const imageClient = geminiImageClient(apiKey, imageModels(Array.isArray(visible) ? visible.map((m) => m.name) : []));
     const r = await runReportV2(new MemorySource(buildSyntheticFiles()), {
       uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
       displayName: '（合成データ）', synthetic: true, llm,
-      visuals: { imageClient: geminiImageClient(apiKey, imageModels()) },
+      visuals: { imageClient },
       assets: { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' },
     });
     const status = r.generation.status === 'complete_pending_approval' ? 'ready'
@@ -52,7 +55,8 @@ export async function runSyntheticOnce(db: any): Promise<Record<string, unknown>
     const now = new Date().toISOString();
     await db.from('report_v2_versions').update({
       status, html: r.html, document: r.document,
-      generation: { ...r.generation, model, input_coverage: inputCoverage(r.bundle) },
+      generation: { ...r.generation, model, input_coverage: inputCoverage(r.bundle),
+        image_probe: { visible_models: visible, attempts: imageClient.attempts } },
       calls, timings: { ...r.timings, total_ms: Date.now() - t0 },
       completed_at: now, updated_at: now, error: status === 'failed' ? 'generation_failed' : null,
     }).eq('id', claim.data.id);

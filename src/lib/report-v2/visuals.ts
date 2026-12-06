@@ -50,7 +50,7 @@ export interface ChartSpec {
 }
 
 export interface ImageCallRecord {
-  slot: string; model: string; api: 'interactions' | 'generateContent'; ms: number; ok: boolean;
+  slot: string; model: string; api: 'interactions' | 'generateContent' | 'predict'; ms: number; ok: boolean;
   bytes: number | null; outBytes: number | null; usdEstimate: number | null; error?: string;
 }
 export interface VisualsTrace {
@@ -60,8 +60,8 @@ export interface VisualsTrace {
   images: ImageCallRecord[];
   imagesMs: number;
   imageUsd: number;
-  /** 画像モデルが使えなかった回に、テキスト LLM が描いた SVG イラスト。 */
-  illustration?: { ms: number; made: number; rejected: string[]; error?: string };
+  /** 写真を予定したのに実画像が入らなかった枠 (SVG 等で代用しない)。 */
+  missingPhotos?: string[];
 }
 export interface ReportVisuals {
   images: Partial<Record<ImageSlot, string>>;
@@ -344,29 +344,9 @@ export async function generateVisuals(doc: ReportV2Document, llm: LlmTransport, 
     }
   }
   trace.imagesMs = Date.now() - ti;
-  // 画像モデルが 1 枚も作れなかった (権限・割り当て・障害) 回は、テキスト LLM にイラストを SVG で描かせる。
-  // 固定素材へは落とさない。描けなかった枠は空のまま。
-  if (prompts.size && !Object.keys(images).length) {
-    const t2 = Date.now();
-    const rejected: string[] = [];
-    let made = 0; let error: string | undefined;
-    const slots = [...prompts];
-    const halves = [slots.filter(([k]) => k.startsWith('act_')), slots.filter(([k]) => !k.startsWith('act_'))].filter((h) => h.length);
-    await Promise.all(halves.map(async (h) => {
-      try {
-        const raw = await llm.generate(SYSTEM_ILLUSTRATE, JSON.stringify({ task: 'visual_illustration',
-          input: { illustrations: h.map(([slot, prompt]) => ({ slot, view_box: VIEWBOX[ASPECT[slot]], scene: prompt })) } }), ILLUSTRATE_SCHEMA);
-        const j = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, '')) as { illustrations?: { slot?: string; svg?: string }[] };
-        for (const x of j.illustrations ?? []) {
-          if (!x.slot || !prompts.has(x.slot as ImageSlot) || images[x.slot as ImageSlot]) continue;
-          const clean = sanitizeSvg(x.svg ?? '');
-          if (!clean) { rejected.push(x.slot); continue; }
-          images[x.slot as ImageSlot] = `data:image/svg+xml;base64,${Buffer.from(clean).toString('base64')}`; made++;
-        }
-      } catch (e) { error = String(e instanceof Error ? e.message : e).slice(0, 200); }
-    }));
-    trace.illustration = { ms: Date.now() - t2, made, rejected, ...(error ? { error } : {}) };
-  }
+  // 写真が作れなかった枠は空のまま返す。SVG イラスト等で代用しない (発注者指示 2026-12-06: 写真は必須)。
+  // 欠けた枠は pipeline が `photos_missing` として未解決に積み、完成扱いにしない。
+  trace.missingPhotos = [...prompts.keys()].filter((k) => !images[k]);
   trace.imageUsd = Math.round(trace.images.reduce((s, r) => s + (r.ok ? r.usdEstimate ?? 0 : 0), 0) * 10000) / 10000;
   return { images, charts, trace };
 }
@@ -386,20 +366,49 @@ export function findImage(v: unknown, depth = 0): { data: string; mime: string }
   if (!v || typeof v !== 'object' || depth > 8) return null;
   const o = v as Record<string, unknown>;
   const mime = String(o.mime_type ?? o.mimeType ?? '');
+  if (typeof o.bytesBase64Encoded === 'string' && o.bytesBase64Encoded.length > 200) return { data: o.bytesBase64Encoded, mime: mime || 'image/png' };
   if (typeof o.data === 'string' && o.data.length > 200 && (/^image\//.test(mime) || o.type === 'image')) return { data: o.data, mime: mime || 'image/png' };
   for (const x of Array.isArray(v) ? v : Object.values(o)) { const r = findImage(x, depth + 1); if (r) return r; }
   return null;
 }
 
+/** 画像 API の失敗 1 件の診断 (鍵・本文は含まない。プロジェクト番号は末尾 4 桁だけ)。 */
+export interface ImageAttemptDiag {
+  model: string; api: ImageCallRecord['api']; status: number | null; message: string;
+  reason?: string; quotaMetric?: string; quotaId?: string; quotaValue?: string; consumer?: string; service?: string;
+}
+const maskDigits = (s: string) => s.replace(/\d{5,}/g, (m) => `…${m.slice(-4)}`);
+function diagnoseError(status: number, text: string): Omit<ImageAttemptDiag, 'model' | 'api'> {
+  const d: Omit<ImageAttemptDiag, 'model' | 'api'> = { status, message: '' };
+  try {
+    const j = JSON.parse(text) as { error?: { status?: string; message?: string; details?: Record<string, unknown>[] } };
+    d.message = maskDigits(`${j.error?.status ?? ''}: ${j.error?.message ?? ''}`).slice(0, 300);
+    for (const x of j.error?.details ?? []) {
+      const meta = (x.metadata ?? {}) as Record<string, string>;
+      if (typeof x.reason === 'string') d.reason = x.reason;
+      if (meta.consumer) d.consumer = maskDigits(String(meta.consumer));
+      if (meta.service) d.service = String(meta.service);
+      for (const v of (x.violations ?? []) as Record<string, unknown>[]) {
+        if (typeof v.quotaMetric === 'string') d.quotaMetric = v.quotaMetric;
+        if (typeof v.quotaId === 'string') d.quotaId = v.quotaId;
+        if (v.quotaValue != null) d.quotaValue = String(v.quotaValue);
+      }
+    }
+  } catch { d.message = `HTTP ${status}`; }
+  return d;
+}
+
+export interface GeminiImageClient extends ImageClient { attempts: ImageAttemptDiag[] }
+
 /**
  * 本番の画像生成 (既存の GEMINI_API_KEY)。
- * 公式ドキュメント (ai.google.dev・Api-Revision 2026-05-20) の Interactions API を先に試し、
- * 使えなければ generateContent (responseModalities: IMAGE) を試す。最初に通った組み合わせを以後も使う。
+ * Gemini 画像モデルは Interactions API → generateContent、Imagen は :predict を試す。
+ * 最初に通った組み合わせを以後も使う。失敗はすべて `attempts` に診断として残す。
  */
-export function geminiImageClient(apiKey: string, models: string[], timeoutMs = 90_000): ImageClient {
+export function geminiImageClient(apiKey: string, models: string[], timeoutMs = 90_000): GeminiImageClient {
   const BASE = 'https://generativelanguage.googleapis.com/v1beta';
   let chosen: { model: string; api: ImageCallRecord['api'] } | null = null;
-  const tried: string[] = [];
+  const attempts: ImageAttemptDiag[] = [];
   const post = async (url: string, body: unknown, extra: Record<string, string> = {}) => {
     const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
@@ -407,9 +416,8 @@ export function geminiImageClient(apiKey: string, models: string[], timeoutMs = 
         headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey, ...extra }, body: JSON.stringify(body) });
       const text = await res.text();
       if (!res.ok) {
-        let msg = text.slice(0, 200);
-        try { const j = JSON.parse(text) as { error?: { status?: string; message?: string } }; msg = `${j.error?.status ?? ''}: ${j.error?.message ?? ''}`.slice(0, 200); } catch { /* 本文は残さない */ }
-        throw new Error(`HTTP ${res.status} ${msg}`);
+        const d = diagnoseError(res.status, text);
+        throw Object.assign(new Error(`HTTP ${res.status} ${d.message.slice(0, 200)}`), { diag: d });
       }
       return JSON.parse(text) as unknown;
     } finally { clearTimeout(timer); }
@@ -418,69 +426,62 @@ export function geminiImageClient(apiKey: string, models: string[], timeoutMs = 
     const res = api === 'interactions'
       ? await post(`${BASE}/interactions`, { model, input: [{ type: 'text', text: prompt }],
           response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: aspect, image_size: '1K' } }, { 'Api-Revision': '2026-05-20' })
-      : await post(`${BASE}/models/${model}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: aspect } } });
+      : api === 'predict'
+        ? await post(`${BASE}/models/${model}:predict`, { instances: [{ prompt }], parameters: { sampleCount: 1, aspectRatio: aspect } })
+        : await post(`${BASE}/models/${model}:generateContent`, { contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: aspect } } });
     const img = findImage(res);
-    if (!img) throw new Error('no image in response');
+    if (!img) throw Object.assign(new Error('no image in response'), { diag: { status: 200, message: 'no image in response' } });
     return { bytes: Uint8Array.from(Buffer.from(img.data, 'base64')), mime: img.mime, model, api };
   };
+  const apisFor = (m: string): ImageCallRecord['api'][] => (/^imagen/.test(m) ? ['predict'] : ['interactions', 'generateContent']);
+  const record = (model: string, api: ImageCallRecord['api'], e: unknown) => {
+    const d = (e as { diag?: Omit<ImageAttemptDiag, 'model' | 'api'> }).diag
+      ?? { status: null, message: maskDigits(String((e as Error)?.message ?? e)).slice(0, 200) };
+    if (attempts.length < 40) attempts.push({ model, api, ...d });
+  };
   return {
+    attempts,
     async generate(prompt, aspect) {
       if (chosen) {
         try { return await once(chosen.model, chosen.api, prompt, aspect); }
-        catch (e) { throw Object.assign(e as Error, chosen); }
+        catch (e) { record(chosen.model, chosen.api, e); throw Object.assign(e as Error, chosen); }
       }
       const errors: string[] = [];
-      for (const model of models) for (const api of ['interactions', 'generateContent'] as const) {
+      for (const model of models) for (const api of apisFor(model)) {
         try { const r = await once(model, api, prompt, aspect); chosen = { model, api }; return r; }
-        catch (e) { errors.push(`${model}/${api}: ${String((e as Error).message).slice(0, 160)}`); tried.push(model); }
+        catch (e) { record(model, api, e); errors.push(`${model}/${api}: ${String((e as Error).message).slice(0, 160)}`); }
       }
       throw Object.assign(new Error(errors.join(' || ').slice(0, 1600)), { model: models.join(','), api: 'interactions' as const });
     },
   };
 }
 
-/** 画像モデルの候補 (env `REPORT_V2_IMAGE_MODEL` が先頭)。公開ドキュメント (2026-05-20 版) に載る ID だけ。 */
-export function imageModels(): string[] {
-  const env = (import.meta as { env?: Record<string, string | undefined> }).env?.REPORT_V2_IMAGE_MODEL ?? process.env.REPORT_V2_IMAGE_MODEL;
-  const base = ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
-  return [...new Set([...(env ? [env] : []), ...base])];
+/** この鍵で見える画像系モデル (名前と対応メソッドだけ)。取れなければ null。 */
+export async function listImageModels(apiKey: string): Promise<{ name: string; methods: string[] }[] | { error: string }> {
+  try {
+    const out: { name: string; methods: string[] }[] = [];
+    let token = '';
+    for (let i = 0; i < 5; i++) {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`,
+        { headers: { 'x-goog-api-key': apiKey } });
+      const text = await res.text();
+      if (!res.ok) return { error: diagnoseError(res.status, text).message };
+      const j = JSON.parse(text) as { models?: { name?: string; supportedGenerationMethods?: string[] }[]; nextPageToken?: string };
+      for (const m of j.models ?? []) {
+        const name = String(m.name ?? '').replace(/^models\//, '');
+        if (/image|imagen|banana/i.test(name)) out.push({ name, methods: m.supportedGenerationMethods ?? [] });
+      }
+      if (!j.nextPageToken) break; token = j.nextPageToken;
+    }
+    return out;
+  } catch (e) { return { error: String((e as Error)?.message ?? e).slice(0, 200) }; }
 }
 
-const VIEWBOX: Record<'4:3' | '1:1' | '16:9', string> = { '4:3': '0 0 640 480', '1:1': '0 0 480 480', '16:9': '0 0 800 450' };
-const SYSTEM_ILLUSTRATE = [
-  'あなたは健康報告書のイラストレーターです。各 scene の内容を、指定の view_box の SVG イラストとして描きます。',
-  '柔らかいフラットイラスト。背景色で全面を塗り、ティール (#2a7c80 系)・温かいベージュ (#e8dccb 系)・やわらかな緑やオレンジを使い、紙面全体で色調をそろえる。',
-  '食事なら器と料理、運動なら公園の道や靴、睡眠なら寝室と月、飲酒なら水の入ったグラス、健康管理なら手帳と血圧計など、場面が一目で分かる具体物を5〜15個の図形の組み合わせで描く。人物は描かない。',
-  '使ってよい要素は svg, g, rect, circle, ellipse, path, polygon, polyline, line, defs, linearGradient, radialGradient, stop だけ。text・image・script・style・外部参照・イベント属性は使わない。文字や数字を描かない。',
-  '1 つの svg は 3500 文字以内。xmlns="http://www.w3.org/2000/svg" と指定の viewBox を付ける。',
-].join('\n');
-const ILLUSTRATE_SCHEMA = {
-  type: 'object',
-  properties: { illustrations: { type: 'array', items: { type: 'object', properties: { slot: { type: 'string' }, svg: { type: 'string' } }, required: ['slot', 'svg'] } } },
-  required: ['illustrations'],
-};
-const SVG_TAGS = new Set(['svg', 'g', 'rect', 'circle', 'ellipse', 'path', 'polygon', 'polyline', 'line', 'defs', 'lineargradient', 'radialgradient', 'stop']);
-const SVG_ATTRS = new Set(['xmlns', 'viewbox', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'd', 'points',
-  'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'fill-opacity', 'stroke-opacity', 'transform', 'id',
-  'offset', 'stop-color', 'stop-opacity', 'gradienttransform', 'gradientunits', 'preserveaspectratio', 'fill-rule']);
-/** LLM が書いた SVG を許可リストで検査する。合わなければ null (直して使うことはしない)。 */
-export function sanitizeSvg(svg: string): string | null {
-  const s = svg.trim();
-  if (!/^<svg[\s>]/i.test(s) || !/<\/svg>\s*$/i.test(s) || s.length > 12000) return null;
-  const re = /<(\/?)([a-zA-Z][\w:-]*)((?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g;
-  let last = 0; let m: RegExpExecArray | null;
-  while ((m = re.exec(s))) {
-    if (s.slice(last, m.index).trim()) return null; // 要素の外に文字 (= テキスト) を置かない
-    last = re.lastIndex;
-    if (!SVG_TAGS.has(m[2].toLowerCase())) return null;
-    for (const a of m[3].matchAll(/([\w:-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) {
-      const name = a[1].toLowerCase(); const val = a[3] ?? a[4] ?? '';
-      if (!SVG_ATTRS.has(name)) return null;
-      if (/[<>]|javascript:|data:|@import/i.test(val)) return null;
-      if (/url\(/i.test(val) && !/^url\(#[\w-]+\)$/.test(val.trim())) return null;
-    }
-  }
-  if (s.slice(last).trim()) return null;
-  return s;
+/** 画像モデルの候補 (env `REPORT_V2_IMAGE_MODEL` が先頭、次にこの鍵で実際に見えるモデル)。 */
+export function imageModels(visible: string[] = []): string[] {
+  const env = (import.meta as { env?: Record<string, string | undefined> }).env?.REPORT_V2_IMAGE_MODEL ?? process.env.REPORT_V2_IMAGE_MODEL;
+  const base = ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
+  return [...new Set([...(env ? [env] : []), ...base, ...visible])].slice(0, 10);
 }
+

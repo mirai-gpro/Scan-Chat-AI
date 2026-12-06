@@ -57,6 +57,13 @@ export async function runReportV2(source: ReportSource, opt: RunOptions): Promis
     s = Date.now();
     document.visuals = await generateVisuals(document, opt.llm, opt.visuals);
     t.visuals_ms = Date.now() - s;
+    // 写真は必須 (発注者指示 2026-12-06)。実画像が入らなかった枠があれば完成扱いにしない。
+    const missing = document.visuals.trace.missingPhotos ?? [];
+    if (missing.length) {
+      trace.unresolved.push({ path: 'visuals.images', code: 'photos_missing', source: 'program',
+        message: `${missing.length} photo slot(s) have no generated image: ${missing.join(', ')}` });
+      if (trace.status === 'complete_pending_approval') trace.status = 'needs_review';
+    }
   }
   s = Date.now();
   const html = renderReportV2(document, opt.assets); t.render_ms = Date.now() - s;
