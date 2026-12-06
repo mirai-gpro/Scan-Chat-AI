@@ -147,9 +147,13 @@ export interface Manuscript {
     staple: EvidenceText; main: EvidenceText; side: EvidenceText;
     weekly: EvidenceText[];
     foodChoices: { category: EvidenceText; text: EvidenceText }[];
+    /** 食材の選び方ページの「既にできていること / 改善したいこと」(見本 p8)。 */
+    foodKeep: EvidenceText[]; foodTry: EvidenceText[];
     menus: { category: EvidenceText; name: EvidenceText; description: EvidenceText }[];
     fourWeek: EvidenceText[];
     convenience: EvidenceText[];
+    /** 4 週間プランの下のチェック項目 (見本 p11)。 */
+    fourWeekChecks: EvidenceText[];
   };
   findings: { area: EvidenceText; factIds: string[]; explanation: EvidenceText; nextAction: EvidenceText }[];
   aiPrediction: { commentary: EvidenceText } | null;

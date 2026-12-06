@@ -180,11 +180,12 @@ export function validateManuscript(m: Manuscript, b: EvidenceBundle): Manuscript
  * 下限は見本の平均字数の 6〜7 割に置き、生成指示 (llm.ts) の目安より低くしてある。
  */
 export const DENSITY = {
-  menuDescription: 35,
+  menuDescription: 45,
   activityDescription: 50,
   fourWeek: 90,
   sleepActions: 4,
   exercisePoints: 3,
+  foodPoints: 3,
   checkDiet: 8,
   checkLifestyle: 7,
   foodChoices: 5,
@@ -212,6 +213,9 @@ export function checkDensity(m: Manuscript): ManuscriptIssue[] {
   };
   few('exercise.good', m.exercise.good ?? [], DENSITY.exercisePoints, '運動のできていること');
   few('exercise.improve', m.exercise.improve ?? [], DENSITY.exercisePoints, '運動の改善したいこと');
+  few('diet.foodKeep', m.diet.foodKeep ?? [], DENSITY.foodPoints, '食材選びで既にできていること');
+  few('diet.foodTry', m.diet.foodTry ?? [], DENSITY.foodPoints, '食材選びで改善したいこと');
+  few('diet.fourWeekChecks', m.diet.fourWeekChecks ?? [], DENSITY.foodPoints, '4週間プランのチェック項目');
   few('sleep.actions', m.sleep.actions ?? [], DENSITY.sleepActions, '睡眠・休養の記録できる行動');
   few('checkSheets.diet', m.checkSheets.diet, DENSITY.checkDiet, '食事のチェック項目');
   few('checkSheets.lifestyle', m.checkSheets.lifestyle, DENSITY.checkLifestyle, '生活管理のチェック項目');
