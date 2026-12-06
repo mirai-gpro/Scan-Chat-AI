@@ -15,7 +15,7 @@
 import { renderReportV2 } from './render';
 import { ADVISORY_CODES } from './generate';
 import { geminiTransport, REPORT_V2_DEFAULT_MODEL } from './llm';
-import { generatePhotos, geminiImageClient, imageModels, listImageModels, planImagePrompts, PHOTO_ASPECT,
+import { generatePhotos, geminiImageClient, imageModels, listImageModels, planImagePrompts, PHOTO_ASPECT, GENERIC_PHOTO,
   type ImageClient, type ImageSlot, type PhotoPrompt } from './visuals';
 import { SYN_UID } from './synthetic-fixture';
 import { openAiImageClient, OPENAI_IMAGE_MODELS } from './openai-image';
@@ -151,6 +151,9 @@ export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; l
   const all = (doc.visuals.trace.missingPhotos?.length ? doc.visuals.trace.missingPhotos : Object.keys(prompts)) as ImageSlot[];
   const missing = all.filter((s) => !filled[s]);
   if (!missing.length) return { status: 'photos_complete', sourceKey: row.source_key };
+  // 同じ配備で 2 回失敗したら、その配備では繰り返さない (同じエラーで連続リトライしない)
+  const failures = ((row.generation as { photo_fill_failures?: { deployment?: string }[] } | null)?.photo_fill_failures ?? []);
+  if (failures.filter((f) => f.deployment === deployment()).length >= 2) return { status: 'photo_fill_gave_up', sourceKey: row.source_key };
 
   const claim = await db.from('report_v2_versions').update({ status: 'processing', updated_at: new Date().toISOString() })
     .eq('id', row.id).eq('status', row.status).select('id').maybeSingle();
@@ -164,7 +167,9 @@ export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; l
     if (missing.some((s) => !prompts[s])) {
       const txt = (import.meta as { env?: Record<string, string | undefined> }).env?.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
       const llm = opts.llm ?? await geminiTransport(txt, (row.generation as { model?: string } | null)?.model || REPORT_V2_DEFAULT_MODEL, () => {});
-      const p = await planImagePrompts(doc, llm);
+      // 指示文を書かせられなかった回は枠ごとの一般描写で作る (写真の指示文は顧客向けの文章ではない)
+      const p = await planImagePrompts(doc, llm).catch(() => new Map<ImageSlot, string>());
+      for (const s of missing) if (!p.has(s)) p.set(s, GENERIC_PHOTO[s]);
       for (const [s, v] of p) if (!prompts[s]) prompts[s] = { prompt: v, aspect: PHOTO_ASPECT[s] };
       planned = true;
     }
@@ -190,13 +195,16 @@ export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; l
         ms: Date.now() - t0, usd_estimate: Math.round(records.reduce((s, r) => s + (r.ok ? r.usdEstimate ?? 0 : 0), 0) * 10000) / 10000,
         models: [...new Set(records.filter((r) => r.ok).map((r) => `${r.model}/${r.api}`))],
         errors: records.filter((r) => !r.ok).map((r) => `${r.slot}: ${String(r.error).slice(0, 160)}`).slice(0, 4) }];
-    await db.from('report_v2_versions').update({ status, html, document: doc,
+    const { error: wErr } = await db.from('report_v2_versions').update({ status, html, document: doc,
       generation: { ...(row.generation ?? {}), status: gen.status, unresolved: gen.unresolved, photo_fills: fills },
       updated_at: now, error: null }).eq('id', row.id);
+    if (wErr) throw new Error(`write_failed: ${String(wErr.message ?? wErr).slice(0, 200)}`);
     return { status: still.length ? 'photos_partial' : 'photos_filled', sourceKey: row.source_key, generated: Object.keys(images).length, missing: still };
   } catch (e) {
-    await db.from('report_v2_versions').update({ status: row.status, updated_at: new Date().toISOString() }).eq('id', row.id);
-    return { status: 'photo_fill_failed', error: String(e instanceof Error ? e.message : e).slice(0, 160) };
+    const err = String(e instanceof Error ? e.message : e).slice(0, 300);
+    await db.from('report_v2_versions').update({ status: row.status, updated_at: new Date().toISOString(),
+      generation: { ...(row.generation ?? {}), photo_fill_failures: [...failures, { at: new Date().toISOString(), deployment: deployment(), error: err }].slice(-10) } }).eq('id', row.id);
+    return { status: 'photo_fill_failed', error: err };
   }
 }
 
