@@ -77,6 +77,7 @@ async function main() {
     const g = b.facts.filter((f) => f.domain === 'genetic');
     ok(g.some((f) => f.name === '大腸がん' && f.value === 5), '⑤ カテゴリ付きの大腸がん5倍を優先（見本と一致）');
     ok(g.length === 6 && g.some((f) => f.name === '口腔がん'), '⑤ 他の遺伝子項目は止めない');
+    ok(g.every(f => !!f.attrs?.category), '⑤ カテゴリ付きランキングに概要因子を混入させない');
     ok(!b.flags.some((f) => f.code === 'genetic_duplicate_conflict' && f.scope === 'genetic:大腸がん'), '⑤ 別層の概要値4.47倍をカテゴリ付き5倍との競合として扱わない');
 
     // ⑥ AI 予測は入力どおり

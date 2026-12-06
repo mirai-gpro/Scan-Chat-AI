@@ -192,13 +192,12 @@ export function buildEvidenceBundle(inv: Inventory, sel: Selection, opt: BundleO
       category: str(pick(it, GENETIC_CAT_KEYS)),
       incidence: (() => { const v = pick(it, GENETIC_INC_KEYS); return v === null ? null : String(v); })(),
     })).filter((p) => p.name && p.ratio !== null);
-    // Production Genoplan payload provides repeated summaries for the same
-    // diagnosis and a separate category-tagged ranking. The approved reference
-    // explicitly uses category-tagged ranking rows (e.g. 5x vs summary 4.47x).
-    // Prefer these source-defined rows; only conflicting values WITHIN the
-    // chosen tier remain an unresolved ambiguity.
-    const categorized = new Set(parsed.filter(p => p.category).map(p => p.name));
-    const preferred = parsed.filter(p => p.category || !categorized.has(p.name));
+    // Genoplan provides both risk summaries and a separate category-tagged
+    // disease ranking. The approved report ranks ONLY category-tagged rows:
+    // summary factors such as "遺伝的要因" must not enter the Top 5.
+    // When the source has no categorized rows, retain the legacy format.
+    const categorized = parsed.filter(p => p.category);
+    const preferred = categorized.length ? categorized : parsed;
     const ok = conflictFree(preferred.map((p) => ({ name: p.name, key: String(p.ratio), v: p })), flags, 'genetic', '遺伝子検査');
     const td = isoDate(gFile.entry.internalTestDate);
     const seen = new Set<string>();
