@@ -272,6 +272,11 @@ async function main() {
       ok(br.aiTop[0]?.name === '脂質異常症' && br.aiTop.length === 5 && br.geneticTop[0]?.name === '大腸がん' && br.geneticTop[0]?.value === 5 && br.geneticTop.length === 5, '⑯ AI予測・遺伝子の上位 5 件 (遺伝子はカテゴリ付きの行)');
       ok(br.goodItems.length >= 4 && br.chapters.find((c) => c.chapter === 'findings')!.mustCover.length === br.findingGroups.length, '⑯ 良好な値と章ごとの必須項目');
       ok((buildLlmInput(bb) as { chapter_briefs?: unknown }).chapter_briefs !== undefined, '⑯ 章ごとの選定を LLM 入力に渡す');
+      for (const md of ['revise_unparsable_once', 'preamble'] as const) {
+        const rr = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS, displayName: 'x', synthetic: true, llm: stubTransport(md) });
+        ok(rr.generation.unresolved.every((x) => x.code === 'photos_missing' || x.code === 'too_thin' || x.code === 'too_dense') && !rr.generation.unresolved.some((x) => x.code === 'revise_failed') && !!rr.document,
+          `⑱ ${md}: JSON の前後の文・1 回の JSON 不成立で原稿を失わない (${rr.generation.status} ${rr.generation.unresolved.map((x) => x.code).join(',')})`);
+      }
       const rc = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS, displayName: 'x', synthetic: true, llm: stubTransport('coverage_then_fix') });
       ok(rc.generation.rounds[0].issues.some((i) => i.code === 'coverage_missing') && rc.generation.status === 'complete_pending_approval', '⑯ 重要項目に触れない章 → coverage_missing → 再編集で解消');
       ok(rc.document && checkCoverage(rc.document.manuscript, br).length === 0, '⑯ 完成原稿は全章の必須項目を扱う');
