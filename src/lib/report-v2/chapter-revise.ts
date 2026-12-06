@@ -205,6 +205,29 @@ export async function reviseChapters(doc: ReportV2Document, b: EvidenceBundle, l
 
 type Db = { from: (t: string) => any };
 
+/**
+ * 保存済みの文書で、版の古さにより欠けている配列・入れ物を空で補う (中身は作らない)。
+ * 2026-12-06: 本番の改訂 1 回目が「undefined の filter」で止まった (古い文書に欠けた欄があった)。
+ */
+export function normalizeStoredDocument(doc: ReportV2Document): ReportV2Document {
+  const d = doc as unknown as Record<string, unknown>;
+  for (const k of ['facts', 'trends', 'lifestyle', 'references', 'aiPredictions', 'geneticRisks']) if (!Array.isArray(d[k])) d[k] = [];
+  if (!doc.audit || !Array.isArray(doc.audit.reviewFlags)) doc.audit = { reviewFlags: [] };
+  // 原稿: 欠けた配列・入れ物だけ空で補う (文は 1 つも作らない・変えない)
+  const fill = (node: Node, v: unknown): unknown => {
+    if (node.t === 'list') return Array.isArray(v) ? v.map((x) => fill(node.of, x)) : [];
+    if (node.t === 'obj') {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+      for (const [k, n] of Object.entries(node.fields)) if (n.t === 'list' || n.t === 'obj') (v as Record<string, unknown>)[k] = (v as Record<string, unknown>)[k] == null && n.t === 'obj' ? (v as Record<string, unknown>)[k] : fill(n, (v as Record<string, unknown>)[k]);
+      return v;
+    }
+    return v;
+  };
+  if (doc.manuscript) fill(SHAPE, doc.manuscript);
+  if (!doc.patientDisplay) (d.patientDisplay as unknown) = { name: '', age: null, wellnessAge: null, wellnessAgeTestDate: null, checkupDate: null };
+  return doc;
+}
+
 /** worker から 1 件だけ。改訂の対象 = 合成データ以外の ready / needs_review で、まだこの版で改訂していない最新の行。 */
 export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTransport>; sourceFor: (uid: string) => ReportSource }): Promise<Record<string, unknown>> {
   const { data, error } = await db.from('report_v2_versions')
@@ -230,7 +253,7 @@ export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTra
   if (dupErr) return { status: 'v2_store_unavailable' };
   if (dup && ['ready', 'needs_review'].includes(dup.status)) return { status: 'already_revised' };
   if (dup?.status === 'processing' && Date.now() - Date.parse(dup.started_at || '1970-01-01') < 20 * 60 * 1000) return { status: 'in_progress' };
-  if (dup && (dup.attempt_count ?? 0) >= 2) return { status: 'gave_up' };
+  if (dup && (dup.attempt_count ?? 0) >= 3) return { status: 'gave_up' };
   const start = new Date().toISOString();
   const claim = dup
     ? await db.from('report_v2_versions').update({ status: 'processing', attempt_count: (dup.attempt_count ?? 0) + 1, started_at: start, error: null }).eq('id', dup.id).eq('attempt_count', dup.attempt_count).select('id').maybeSingle()
@@ -242,6 +265,7 @@ export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTra
     const one = await db.from('report_v2_versions').select('document,generation,selected_generation').eq('id', target.id).maybeSingle();
     const doc = one.data?.document as (ReportV2Document & { contentRevision?: string }) | null;
     if (!doc) throw new Error('base_document_missing');
+    normalizeStoredDocument(doc);
     const b = await bundleFromDocument(doc, deps.sourceFor(target.diagnostic_user_id));
     const llm = await deps.llm();
     const r = await reviseChapters(doc, b, llm);
@@ -262,7 +286,9 @@ export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTra
     if (w.error) throw new Error('v2_write_failed');
     return { status, changed: r.changed.length, fixes: r.fixesByProblem, unresolved: r.unresolved.length, rejected: r.rejectedFixes.length, ms: Date.now() - t0 };
   } catch (e) {
-    const msg = String(e instanceof Error ? e.message : e).slice(0, 160);
+    // どこで落ちたかを残す (関数名と位置だけ。本文・値は含まない)
+    const at = e instanceof Error ? (e.stack ?? '').split('\n').slice(1, 4).map((l) => l.trim().replace(/^at /, '').replace(/\(.*[\/]([^\/]+:\d+):\d+\)/, '($1)')).join(' < ') : '';
+    const msg = (String(e instanceof Error ? e.message : e).slice(0, 120) + (at ? ' @ ' + at : '')).slice(0, 300);
     await db.from('report_v2_versions').update({ status: 'failed', error: msg, updated_at: new Date().toISOString() }).eq('id', id);
     return { status: 'failed', error: msg };
   }

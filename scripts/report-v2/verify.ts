@@ -35,7 +35,7 @@ import { RENDER_VERSION } from '../../src/lib/report-v2/render';
 import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 import { prioritizeBrief, rankTrends } from '../../src/lib/report-v2/brief';
-import { bundleFromDocument, mergeRevision, reviseChapters, CONTENT_REVISION, REVISE_PROMPT_VERSION } from '../../src/lib/report-v2/chapter-revise';
+import { bundleFromDocument, normalizeStoredDocument, mergeRevision, reviseChapters, CONTENT_REVISION, REVISE_PROMPT_VERSION } from '../../src/lib/report-v2/chapter-revise';
 import { toRaw } from '../../src/lib/report-v2/manuscript';
 
 let pass = 0; const fails: string[] = [];
@@ -215,6 +215,16 @@ async function main() {
       ok(!!rr.manuscript && rr.unresolved.length === 0 && transport.calls === 1, `㉑ 改訂: 問題が無ければ 1 回で終わる (未解決 ${rr.unresolved.map((u) => u.code).join(',')})`);
       ok(/programTrendChart\(doc, t\.name, t\.kind\)/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/render.ts'), 'utf8'))
         && /x\.name === series && x\.kind === kind/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/visuals.ts'), 'utf8')), '㉑ 推移の既定グラフは同じ検査種別の系列だけ (健診と血液検査の同名項目を混ぜない)');
+      {
+        const old = JSON.parse(JSON.stringify(rOk.document!));
+        delete old.lifestyle; delete old.audit; delete old.trends; delete old.manuscript.diet.menus;
+        const keep = JSON.stringify(old.manuscript.summary);
+        normalizeStoredDocument(old);
+        let fine = true;
+        try { const bo = await bundleFromDocument(old, src); await reviseChapters(old, bo, transport); renderReportV2(old, {}); } catch { fine = false; }
+        ok(fine && JSON.stringify(old.manuscript.summary) === keep && Array.isArray(old.manuscript.diet.menus) && old.manuscript.diet.menus.length === 0,
+          '㉑ 改訂: 欄の欠けた古い保存文書でも落ちない (空で補うだけ・文は変えない)');
+      }
       ok(typeof CONTENT_REVISION === 'string' && CONTENT_REVISION.length > 0, '㉑ 改訂の版がある');
       const wk2 = readFileSync(join(process.cwd(), 'src/pages/api/cron/report-v2-worker.ts'), 'utf8');
       ok(/gate\.ok\s*\n?\s*\?\s*await reviseStoredOnce/.test(wk2), '㉑ 章の改訂は Gemini の事前確認が 200 のときだけ走る');
