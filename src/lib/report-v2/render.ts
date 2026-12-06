@@ -308,7 +308,7 @@ span.track { height: 5mm; background: #e4ecea; border-radius: 6px; overflow: hid
 .w4 > span { background: #e6f0ef; color: #2a7c80; font-weight: 700; font-size: 13pt; display: flex; align-items: center; justify-content: center; } .w4 div { padding: 3mm 4mm; } .w4 p { margin: 1mm 0 0; }
 .weeks .wk { background: #fff; border-left: 3px solid #a8835a; border-radius: 6px; padding: 2.5mm 4mm; } .wk b { display: block; color: #2a7c80; }
 .strip { background: #fff; border-left: 3px solid #2a7c80; padding: 2.5mm 4mm; margin-bottom: 2mm; } .strip b { display: block; }
-.ex { position: relative; } .ex p { font-size: 8.5pt; margin: 0; } .ex h3 { border: 0; }
+.ex { position: relative; padding: 2.6mm 3.5mm; } .ex p { font-size: 8pt; line-height: 1.5; margin: 0; } .ex h3 { border: 0; margin-bottom: .8mm; padding-bottom: 0; font-size: 9.5pt; }
 .box { display: inline-block; width: 3.6mm; height: 3.6mm; border: 1px solid #9aa3a3; border-radius: 2px; vertical-align: middle; } .box.r { position: absolute; right: 4mm; top: 4mm; }
 .checks .ck { background: #fff; border: 1px solid #e3dfd6; border-radius: 8px; padding: 2.5mm 3mm; } .ck .box { margin-right: 2mm; }
 table.check { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
