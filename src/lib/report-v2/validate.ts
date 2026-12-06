@@ -184,6 +184,7 @@ export const DENSITY = {
   activityDescription: 50,
   fourWeek: 90,
   sleepActions: 4,
+  exercisePoints: 3,
   checkDiet: 8,
   checkLifestyle: 7,
   foodChoices: 5,
@@ -209,6 +210,8 @@ export function checkDensity(m: Manuscript): ManuscriptIssue[] {
   const few = (path: string, ts: EvidenceText[], min: number, what: string) => {
     if (n(ts) < min) out.push(p(path, 'too_thin', `${what}が ${n(ts)} 件です。見本と同等の情報量にするため ${min} 件以上書いてください`));
   };
+  few('exercise.good', m.exercise.good ?? [], DENSITY.exercisePoints, '運動のできていること');
+  few('exercise.improve', m.exercise.improve ?? [], DENSITY.exercisePoints, '運動の改善したいこと');
   few('sleep.actions', m.sleep.actions ?? [], DENSITY.sleepActions, '睡眠・休養の記録できる行動');
   few('checkSheets.diet', m.checkSheets.diet, DENSITY.checkDiet, '食事のチェック項目');
   few('checkSheets.lifestyle', m.checkSheets.lifestyle, DENSITY.checkLifestyle, '生活管理のチェック項目');

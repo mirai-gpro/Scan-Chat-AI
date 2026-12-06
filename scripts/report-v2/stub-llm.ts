@@ -82,8 +82,8 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
     trends: { commentary: input.trends.slice(0, 2).map((t) => T(`${t.item}は${t.points.length}回分の記録を日付順に並べています。`, t.points.map((x) => x.fact_id))) },
     exercise: {
       lead: T('今の歩く習慣を評価し、続けやすい形で記録します。', [id(walk)]),
-      good: walk.map((f) => T(`${f.item}：${f.value}`, [f.fact_id])),
-      improve: [T('座りっぱなしの時間を区切ります。', [id(walk)])],
+      good: [...walk.map((f) => T(`${f.item}：${f.value}`, [f.fact_id])), T('歩く習慣を続けています。', [id(walk)]), T('日常の移動で体を動かしています。', [id(walk)])].slice(0, 3),
+      improve: [T('座りっぱなしの時間を区切ります。', [id(walk)]), T('筋力を保つ運動を足します。', [id(walk)]), T('運動した日を記録します。', [id(walk)])],
       activities: [['有酸素運動', 'ウォーキング', '会話できるくらいの速さで歩きます。'], ['有酸素運動', '速歩', '体調に合わせて少しずつ速さを上げます。'], ['筋力を保つ運動', '椅子からの立ち座り', '安定した椅子でゆっくり行います。'], ['筋力を保つ運動', 'かかと上げ', '支えにつかまって行います。'], ['日常活動', '家事で体を動かす', 'できる家事から取り入れます。'], ['日常活動', '短いストレッチ', '反動をつけずにゆっくり伸ばします。']]
         .map(([g, n, d]) => ({ group: T(g, [id(walk)]), name: T(n, [id(walk)]), description: T(d, [id(walk)]) })),
     },
