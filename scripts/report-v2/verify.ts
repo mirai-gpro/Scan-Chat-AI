@@ -346,9 +346,14 @@ async function main() {
       try { execFileSync('git', ['diff', '--quiet', BASE, '--', ...V1]); } catch { v1Clean = false; }
       ok(v1Clean, `⑬ V1 の本体・承認・取込・S3 を ${BASE} から 1 行も変えていない (報告書の入口は V2 切替対象)`);
       const reportEntry = readFileSync(join(process.cwd(), 'src/pages/report.astro'), 'utf8');
-      ok(reportEntry.includes("url.searchParams.get('legacy') !== '1'") &&
-        reportEntry.includes("REPORT_V2_PUBLIC_ENABLED") && reportEntry.includes("status','ready"),
-        '⑬ 本番の V2 切替は明示フラグ＋ready の場合だけ、legacy=1 で V1 に戻せる');
+      // V1 廃止 (2026-12-06): 管理者は常に V2 へ・利用者は公開スイッチ＋ready のときだけ・送り先は代理表示の prefix 付き。
+      ok(reportEntry.includes("viewer.isAdmin && url.searchParams.get('legacy') === '1'") &&
+        reportEntry.includes("REPORT_V2_PUBLIC_ENABLED") && reportEntry.includes("['ready']") &&
+        reportEntry.includes('viewerPathPrefix(viewer)}/report-v2') && !reportEntry.includes("Astro.redirect('/report-v2'"),
+        '⑬ /report は V2 へ送る (管理者は常に・利用者は公開スイッチ＋ready)・代理表示の prefix を保つ・legacy=1 は管理者だけ');
+      const pick = readFileSync(join(process.cwd(), 'src/lib/report-v2/pick-version.ts'), 'utf8');
+      ok(pick.includes("neq('status', 'superseded')") && pick.includes('reproduce:%:${key}') && !/from '\.\/(s3|llm|generate|visuals)/.test(pick),
+        '⑬ V2 の版選びは最新受領から作った版だけ (通常・見本再現)・重い依存を引かない');
       {
         // ⑰ 画像は文章と切り離す: probe の間隔・429 の診断・写真だけの再生成 (発注者指示 2026-12-06)
         const now = Date.parse('2026-12-06T12:00:00Z');

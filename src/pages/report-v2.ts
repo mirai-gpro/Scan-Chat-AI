@@ -6,6 +6,7 @@
 import type {APIRoute} from 'astro';
 import {resolveViewer} from '../lib/viewer';
 import {getServerSupabase} from '../lib/supabase';
+import {pickV2ForLatestReceipt} from '../lib/report-v2/pick-version';
 export const prerender = false;
 export const GET: APIRoute = async (ctx) => {
   const v = await resolveViewer(ctx);
@@ -16,18 +17,21 @@ export const GET: APIRoute = async (ctx) => {
   if (!sb) return new Response('Report service unavailable',{status:503,headers:{'cache-control':'no-store'}});
   const db = sb.schema('diagnosis') as any;
   const statuses = v.isAdmin ? ['ready','needs_review'] : ['ready'];
-  const {data: latestReceipt, error: receiptErr} = await db.from('diagnosis_results')
-    .select('source_key').eq('diagnostic_user_id',v.uid)
-    .neq('status','superseded').order('received_at',{ascending:false}).limit(1).maybeSingle();
-  if (receiptErr || !latestReceipt?.source_key) return new Response('No current Elith report',{status:404,headers:{'cache-control':'no-store'}});
   // 管理者だけ: ?run=reproduce で実データの見本再現 (固定した受領世代) の版を見る。利用者には出さない。
   //   &view=compare で A (Elith 原文) / B (Gemini 原稿) / C (紙面) の突き合わせ結果。
   const reproduce = v.isAdmin && ctx.url.searchParams.get('run') === 'reproduce';
   if (reproduce && ctx.url.searchParams.get('view') === 'compare') return compareView(db, v.uid);
-  const q = db.from('report_v2_versions').select('html,status,source_key').eq('diagnostic_user_id',v.uid);
-  const {data,error} = reproduce
-    ? await q.like('source_key','reproduce:%').in('status',statuses).order('completed_at',{ascending:false}).limit(1).maybeSingle()
-    : await q.eq('source_key',latestReceipt.source_key).in('status',statuses).limit(1).maybeSingle();
+  let data: { html: string | null } | null = null, error = false;
+  if (reproduce) {
+    const r = await db.from('report_v2_versions').select('html,status,source_key').eq('diagnostic_user_id',v.uid)
+      .like('source_key','reproduce:%').in('status',statuses).order('completed_at',{ascending:false}).limit(1).maybeSingle();
+    data = r.data; error = !!r.error;
+  } else {
+    // V1 廃止後の既定: 最新の受領から作った版 (通常の生成・見本再現のうち新しいもの)。/report と同じ規則。
+    const p = await pickV2ForLatestReceipt(db, v.uid, statuses);
+    if (!p.error && !p.receipt) return new Response('No current Elith report',{status:404,headers:{'cache-control':'no-store'}});
+    data = p.version; error = p.error;
+  }
   if (error) return new Response('Report lookup failed',{status:503,headers:{'cache-control':'no-store'}});
   if (!data?.html) return new Response('Report not generated yet',{status:404,headers:{'cache-control':'no-store'}});
   const html = String(data.html).replace('</body>', '<script src="/report-v2-print.js" defer></script></body>');
