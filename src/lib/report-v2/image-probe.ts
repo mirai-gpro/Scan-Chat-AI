@@ -12,7 +12,7 @@
  *   成功行は status=ready で、生成した 1 枚を html に載せる (確認用・個人情報なし)。
  * 読み出し: GET /api/report-v2/synthetic-latest?probe=1
  */
-import { renderReportV2 } from './render';
+import { renderReportV2, RENDER_VERSION } from './render';
 import { ADVISORY_CODES } from './generate';
 import { geminiTransport, REPORT_V2_DEFAULT_MODEL } from './llm';
 import { generatePhotos, geminiImageClient, imageModels, listImageModels, planImagePrompts, PHOTO_ASPECT, GENERIC_PHOTO,
@@ -187,6 +187,7 @@ export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; l
     if (still.length) gen.unresolved.push({ path: 'visuals.images', code: 'photos_missing', source: 'program',
       message: `${still.length} photo slot(s) have no generated image: ${still.join(', ')}` } as typeof gen.unresolved[number]);
     gen.status = statusAfterPhotos(gen.unresolved);
+    doc.renderVersion = RENDER_VERSION;
     const html = renderReportV2(doc, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
     const status = gen.status === 'complete_pending_approval' ? 'ready' : 'needs_review';
     const now = new Date().toISOString();

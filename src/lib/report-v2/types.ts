@@ -205,6 +205,8 @@ export interface QualityReview {
 
 export interface ReportV2Document {
   schemaVersion: 'report-v2/0.1';
+  /** 組版の版 (`render.ts` の RENDER_VERSION)。違えば `rerender.ts` が組版だけ作り直す。 */
+  renderVersion?: string;
   uid: string;
   selectedGeneration: string | null;
   selectionManifestHash: string;

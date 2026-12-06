@@ -10,6 +10,8 @@ import { runLiveReportV2 } from '../../../lib/report-v2/live-run';
 import { S3Source } from '../../../lib/report-v2/s3-source';
 import { fillMissingPhotos, runImageProbe } from '../../../lib/report-v2/image-probe';
 import { runSyntheticOnce } from '../../../lib/report-v2/synthetic-run';
+import { rerenderStored } from '../../../lib/report-v2/rerender';
+import { buildSyntheticFiles, MemorySource } from '../../../lib/report-v2/synthetic-fixture';
 
 export const prerender = false;
 export const config = { maxDuration: 800 };
@@ -118,11 +120,15 @@ export const GET: APIRoute = async ({request}) => {
   }
   // 実受領の処理待ちが無いときだけ、合成データの検証生成をコミットごとに 1 回行う (実報告書を優先)。
   // 画像は文章と切り離す (発注者指示 2026-12-06): まず 1 枚だけの probe。通ったら写真の欠けだけを埋める。
+  // 組版を変えた配備では、保存済みの報告書を組版だけ作り直す (文章・写真・グラフは再生成しない)。
+  const rerendered = await rerenderStored(db, { limit: 3, sourceFor: async (r) =>
+    r.source_key.startsWith('synthetic:') ? new MemorySource(buildSyntheticFiles())
+      : r.source_key.startsWith('output/user/') ? new S3Source(r.diagnostic_user_id) : null }).catch((e) => [{ status: 'failed', error: String(e).slice(0, 120) }]);
   const probe = await runImageProbe(db).catch((e) => ({ status: 'probe_error', error: String(e).slice(0, 120) }));
   const photos = probe.status === 'probe_ok'
     ? await fillMissingPhotos(db).catch((e) => ({ status: 'photo_fill_failed', error: String(e).slice(0, 120) }))
     : { status: 'skipped_until_probe_ok' };
-  if (['photos_filled', 'photos_partial', 'photo_fill_failed'].includes(String(photos.status))) return json({ok:true,status:'no_pending_generations',probe,photos});
+  if (['photos_filled', 'photos_partial', 'photo_fill_failed'].includes(String(photos.status))) return json({ok:true,status:'no_pending_generations',rerendered,probe,photos});
   const synthetic = await runSyntheticOnce(db).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }));
-  return json({ok:true,status:'no_pending_generations',probe,photos,synthetic});
+  return json({ok:true,status:'no_pending_generations',rerendered,probe,photos,synthetic});
 };

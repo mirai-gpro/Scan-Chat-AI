@@ -29,7 +29,9 @@ import { NOTICE_STATUS, PREVIEW_BANNERS } from '../../src/lib/report-v2/notices'
 import type { EvidenceText } from '../../src/lib/report-v2/types';
 import { stubImageClient, stubTransport, type StubMode } from './stub-llm';
 import { checkChart, findImage } from '../../src/lib/report-v2/visuals';
-import { buildSyntheticFiles, MemorySource } from '../../src/lib/report-v2/synthetic-fixture';
+import { buildSyntheticFiles, MemorySource, SYN_REFERENCES_1129 } from '../../src/lib/report-v2/synthetic-fixture';
+import { referencesFromSource, rerenderStored } from '../../src/lib/report-v2/rerender';
+import { RENDER_VERSION } from '../../src/lib/report-v2/render';
 import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 
@@ -49,7 +51,7 @@ function fakeDb(rows: Record<string, any>[]) {
     const like = (v: string, p: string) => new RegExp('^' + p.split('%').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(v);
     const q: any = {
       select: () => q, insert: (o: any) => { ins = o; return q; }, update: (o: any) => { patch = o; return q; },
-      eq: (k: string, v: any) => { f.push((r) => r[k] === v); return q; }, like: (k: string, p: string) => { f.push((r) => like(String(r[k]), p)); return q; },
+      eq: (k: string, v: any) => { f.push((r) => r[k] === v); return q; }, not: (k: string) => { f.push((r) => r[k] != null); return q; }, like: (k: string, p: string) => { f.push((r) => like(String(r[k]), p)); return q; },
       in: (k: string, vs: any[]) => { f.push((r) => vs.includes(r[k])); return q; }, order: (_: string, o: { ascending: boolean }) => { desc = !o.ascending; return q; },
       limit: (n: number) => { lim = n; return q; }, maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
       then: (res: any) => res({ data: run(), error: null }),
@@ -207,7 +209,7 @@ async function main() {
     const order = ['今回の結果のポイント', 'AI疾病予測｜', '遺伝子検査｜', '気になる数値と'].map((h) => html.indexOf(h));
     ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), '⑩ 結果のポイント → AI予測 → 遺伝子 → 数値と行動 の順');
     ok(html.includes('2024/12/22'), '⑩ 推移の日付に年を出す');
-    ok(html.includes('href="https://www.mhlw.go.jp/"') && !visible.includes('https://'), '⑩ 参考資料は資料名＋裏リンク');
+    ok(html.includes('href="https://www.mhlw.go.jp/"') && visible.includes('https://www.mhlw.go.jp/'), '⑩ 参考資料は資料名と URL を読める形で出し、HTML ではリンクにする');
     ok(html.includes('（試作版・医学的内容確認前）'), '⑩ 未承認はフッタに試作版を明示');
     ok(!/checked|✓/.test(html), '⑩ チェック欄は空欄 (実施を捏造しない)');
     const shown = [...html.matchAll(/<span class="bv">([\d.]+)%<\/span>/g)].map((m) => Number(m[1]));
@@ -424,6 +426,45 @@ async function main() {
         const r3 = await fillMissingPhotos(fakeDb(db3), { client: stubImageClient(), llm: noLlm });
         ok(r3.sourceKey === 'output/user/u-real/date/2026_12_07/' && db3[1].status === 'ready' && db3[0].status === 'needs_review', '⑰ 実受領の報告書の写真を合成より先に埋める');
       }
+    }
+
+    // ⑲ 参考資料 (受領 report_text.json → references.text をプログラムだけで抽出)
+    {
+      const files = buildSyntheticFiles();
+      const txt = (g: string) => ((files.find((f) => f.relativeKey === `date/${g}/report_text.json`)!.json as any).references.text as string);
+      const refs = parseReferences(txt('2026_11_29'));
+      ok(refs.length === 11, `⑲ 11 件すべて抽出 (実際 ${refs.length})`);
+      ok(refs.map((r) => r.title).join('|') === SYN_REFERENCES_1129.map((r) => r.title).join('|'), '⑲ 順序と資料名が受領本文と一致');
+      ok(refs.every((r, i) => r.url === SYN_REFERENCES_1129[i].url), '⑲ 資料名と URL の対応 (別行の「公式参照URL」を落とさない)');
+      ok(refs.every((r) => !/公式参照URL|参照した公的情報源/.test(r.title)), '⑲ 資料名に見出し語が残らない');
+      const three = parseReferences('1. 資料A\n公式参照URL：https://a.example/x\n\n2. 資料B https://b.example/y。\n3. 資料C');
+      ok(three.length === 3 && three[0].url === 'https://a.example/x' && three[1].url === 'https://b.example/y' && three[2].url === null, '⑲ 件数は固定しない・同じ行の URL・URL なしも扱う');
+      ok(parseReferences('1. 資料A\n2. s3://bucket/output/user/abc/x.json\n3. 納品JSON の控え').length === 1, '⑲ 内部の S3/JSON パスは参考資料にしない');
+      ok(parseReferences('1. 資料A\n本文の説明 https://evil.example/\n2. 資料B').every((r) => r.url === null), '⑲ 公式参照URL でない行の URL を資料へ付けない (補完しない)');
+      const g11 = await runReportV2(new MemorySource(files), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS, displayName: '検証', synthetic: true, llm: stubTransport('ok') });
+      const g10 = await runReportV2(new MemorySource(files), { uid: SYN_UID, mode: 'reproduce', generation: '2026_10_05', pins: PINS, displayName: '検証', synthetic: true, llm: stubTransport('ok') });
+      ok(g11.bundle.references.length === 11 && !g11.bundle.references.some((r) => /旧世代/.test(r.title)), '⑲ 選定世代の 11 件だけ (旧世代を混ぜない)');
+      ok(g10.bundle.references.length === 2 && g10.bundle.references.every((r) => /旧世代/.test(r.title)), '⑲ 旧世代を選べば旧世代の 2 件だけ');
+      const html = g11.html ?? '';
+      const refsPage = html.slice(html.lastIndexOf('class="refs"'));
+      ok(SYN_REFERENCES_1129.every((r) => refsPage.includes(r.title.replace(/&/g, '&amp;'))) && (refsPage.match(/<li>/g) ?? []).length === 11, '⑲ 最終ページに 11 件すべて (余分なし)');
+      ok(SYN_REFERENCES_1129.every((r) => refsPage.includes(`href="${r.url}"`)), '⑲ HTML では URL をリンクにする');
+      ok(!/s3:\/\/|output\/user\/|\.json/.test(refsPage.slice(0, refsPage.indexOf('</ol>'))), '⑲ 参考資料に内部パスを出さない');
+      // 日本語書体: 自前配信 (外部 CDN なし)・3 書体・読み込みを待ってから改ページを計算
+      ok(['NotoSansCJKjp-Regular', 'NotoSansCJKjp-Bold', 'NotoSerifCJKjp-Bold'].every((n) => html.includes(`/fonts/report-v2/${n}.woff2`)
+        && existsSync(join(process.cwd(), 'public/fonts/report-v2', `${n}.woff2`))), '⑲ 日本語書体 3 つを @font-face で自前配信');
+      ok(!/fonts\.googleapis|fonts\.gstatic|cdn\./i.test(html), '⑲ 外部 CDN の書体を使わない');
+      ok(/document\.fonts/.test(html) && /__reportReady/.test(html) && /data-fonts/.test(html), '⑲ 書体の読み込み完了後に改ページを計算し、完了を知らせる');
+      ok(!/WenQuanYi|BIZ UDGothic|Hiragino/.test(html), '⑲ 書体を他のフォールバックへ流さない');
+      // 保存済みの行を組版だけ作り直す (文章・写真は変えない・参考資料は受領本文から取り直す)
+      const old = structuredClone(g11.document!) as any; old.references = old.references.slice(0, 2); old.renderVersion = 'old';
+      const manuscriptBefore = JSON.stringify(old.manuscript);
+      const rows: Record<string, any>[] = [{ id: 'z1', diagnostic_user_id: SYN_UID, source_key: 'synthetic:z:m', status: 'ready', selected_generation: '2026_11_29', document: old, generation: {}, updated_at: 't0', html: 'x' }];
+      const rr = await rerenderStored(fakeDb(rows), { sourceFor: async () => new MemorySource(files) });
+      ok(rr[0]?.status === 'rerendered' && rows[0].document.references.length === 11 && rows[0].document.renderVersion === RENDER_VERSION, `⑲ 保存済みの報告書へ 11 件を反映 (${JSON.stringify(rr[0])})`);
+      ok(JSON.stringify(rows[0].document.manuscript) === manuscriptBefore && rows[0].html.includes('/fonts/report-v2/'), '⑲ 原稿は変えずに組版だけ作り直す');
+      ok((await rerenderStored(fakeDb(rows), { sourceFor: async () => new MemorySource(files) })).length === 0, '⑲ 作り直し済みの行は繰り返さない');
+      ok((await referencesFromSource(new MemorySource(files), '../x')) === null, '⑲ 世代の形でなければ読まない');
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });

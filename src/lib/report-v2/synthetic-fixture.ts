@@ -43,7 +43,27 @@ function checkup(seed: number) {
 }
 const blood = (u: number, a: number) => ({ measurements: [m('尿酸', u, 'mg/dL', null, 7.0), m('HbA1c', a, '%', null, 5.9)] });
 
-const REFERENCES = '## 参照\n\n1. 厚生労働省「健康日本21（第三次）」 https://www.mhlw.go.jp/\n2. 厚生労働省「日本人の食事摂取基準（2025年版）」\n3. 厚生労働省「健康づくりのための睡眠ガイド2023」';
+/**
+ * 参考資料: 2026_11_29 世代は Elith の 11 月 29 日版と同じ構造 (番号付きの資料名の次の行に「公式参照URL」)。
+ * 資料名は 12 月 5 日の完成見本の参考資料ページと同じ 11 件。URL は合成用に各省庁サイトのトップページを置く
+ * (実際の受領 JSON の URL ではない)。古い世代 (2026_10_05) は別の 2 件で、世代が混ざらないことの検証に使う。
+ */
+const REFS_1129: [string, string][] = [
+  ['厚生労働省「健康日本21（第三次）」', 'https://www.mhlw.go.jp/'],
+  ['厚生労働省 e-ヘルスネット「脂質異常症」', 'https://www.e-healthnet.mhlw.go.jp/'],
+  ['厚生労働省 e-ヘルスネット「高血圧」', 'https://www.e-healthnet.mhlw.go.jp/'],
+  ['厚生労働省 e-ヘルスネット「CKD / 慢性腎臓病」', 'https://www.e-healthnet.mhlw.go.jp/'],
+  ['厚生労働省 e-ヘルスネット「糖尿病」', 'https://www.e-healthnet.mhlw.go.jp/'],
+  ['厚生労働省「日本人の食事摂取基準（2025年版）」', 'https://www.mhlw.go.jp/'],
+  ['文部科学省「日本食品標準成分表（八訂）増補2023年」', 'https://www.mext.go.jp/'],
+  ['厚生労働省「健康づくりのための身体活動・運動ガイド2023」', 'https://www.mhlw.go.jp/'],
+  ['厚生労働省「健康づくりのための睡眠ガイド2023」', 'https://www.mhlw.go.jp/'],
+  ['厚生労働省「食事バランスガイド」', 'https://www.mhlw.go.jp/'],
+  ['厚生労働省委託事業 こころの耳「セルフケア」', 'https://kokoro.mhlw.go.jp/'],
+];
+export const SYN_REFERENCES_1129 = REFS_1129.map(([title, url]) => ({ title, url }));
+const REFERENCES = '## 参照\n\n' + REFS_1129.map(([t, u], i) => `${i + 1}. 参照した公的情報源：${t}\n公式参照URL：${u}`).join('\n\n');
+const REFERENCES_OLD = '## 参照\n\n1. 厚生労働省「旧世代の参考資料A」 https://www.mhlw.go.jp/\n2. 文部科学省「旧世代の参考資料B」';
 
 /** 選定世代の合成解析文 (章立ては受領本文と同じキー)。 */
 function richReportText(gen: string) {
@@ -73,7 +93,7 @@ export function buildSyntheticFiles(): SyntheticFile[] {
   put('output', 'date/2026_10_05/report_text.json', {
     health_age: 58.9,
     abstract: { section_name: 'アブストラクト', text: '（合成）2026_10_05 世代の本文です。' },
-    references: { section_name: 'リファレンス', text: REFERENCES },
+    references: { section_name: 'リファレンス', text: REFERENCES_OLD },
   });
   put('output', 'date/2026_11_29/report_text.json', richReportText('2026_11_29'));
   for (const gen of ['2026_10_05', '2026_11_29']) {
