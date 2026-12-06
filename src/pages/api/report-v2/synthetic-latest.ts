@@ -32,6 +32,7 @@ export const GET: APIRoute = async ({ url }) => {
     }
     return new Response(JSON.stringify(data ?? []), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   }
+  if (url.searchParams.get('reproduce') === '1') return reproduceSummary(sb);
   if (url.searchParams.get('live') === '1') return liveSummary(sb, Number(url.searchParams.get('days') || 7));
   // ?model=gemini-3.5-flash でモデルごとの最新 (比較用)。英数字と . - だけ受ける
   const mq = url.searchParams.get('model') ?? '';
@@ -82,5 +83,46 @@ async function liveSummary(sb: any, daysRaw: number) {
     charts: { llm_designed: chartsLlm, program_fallback: chartsProgram },
     time: { total: stat(totals), visuals: stat(visMs) } }), {
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' },
+  });
+}
+
+/**
+ * 実データの見本再現の結果を **件数とコードだけ** 返す (uid・氏名・本文・検査値・抜粋・日付は返さない)。
+ * 抜粋つきの突き合わせ結果は管理者の画面 (`/report-v2?run=reproduce&view=compare`) でだけ見る。
+ */
+async function reproduceSummary(sb: any) {
+  const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
+    .select('source_key,status,error,attempt_count,started_at,completed_at,updated_at,timings,calls,gen:generation->status,unresolved:generation->unresolved,meta:generation->reproduce,vis:document->visuals->trace,nrefs:document->references,charts:document->visuals->charts')
+    .like('source_key', 'reproduce:%').order('started_at', { ascending: false }).limit(1).maybeSingle();
+  if (error) return new Response('lookup_failed', { status: 503 });
+  const res = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+  if (!data) return res({ status: 'not_started' }, 404);
+  type Meta = { model?: string; text_usd?: number; image_usd?: number | null; html_sha256?: string | null;
+    link?: { formats?: Record<string, { pin: string | null; method: string; candidates: unknown[] }>; unproven?: string[]; afterReceipt?: string[]; ledger?: unknown[]; ledgerItems?: unknown[] };
+    manifest?: { selectedRole: string; sourcePrefix: string }[]; flags?: { code: string }[]; received?: unknown[];
+    compare?: { counts: Record<string, number>; byCode: Record<string, number>; byCategory: Record<string, number>; references: { source: number; document: number; links: number; missingInDocument: unknown[]; urlChanged: unknown[]; missingOnPage: unknown[] } } | null };
+  const meta = (data.meta ?? {}) as Meta;
+  const codes: Record<string, number> = {};
+  for (const u of (data.unresolved ?? []) as { code: string }[]) codes[u.code] = (codes[u.code] ?? 0) + 1;
+  const roles: Record<string, number> = {};
+  for (const m of meta.manifest ?? []) roles[`${m.sourcePrefix}:${m.selectedRole}`] = (roles[`${m.sourcePrefix}:${m.selectedRole}`] ?? 0) + 1;
+  const imgs = ((data.vis ?? {}) as { images?: { ok?: boolean; model?: string }[]; imageUsd?: number }).images ?? [];
+  const calls = (data.calls ?? []) as { task: string; ms: number; ok: boolean; promptTokens: number | null; outputTokens: number | null; thoughtsTokens: number | null; modelVersion?: string | null }[];
+  const cmp = meta.compare;
+  return res({
+    status: data.status, generation_status: data.gen, error: data.error, attempts: data.attempt_count,
+    commit: String(data.source_key).split(':')[1], started_at: data.started_at, completed_at: data.completed_at, updated_at: data.updated_at,
+    timings: data.timings, model: meta.model, text_usd: meta.text_usd, image_usd: ((data.vis ?? {}) as { imageUsd?: number }).imageUsd ?? meta.image_usd ?? null,
+    calls: calls.map((c) => ({ task: c.task, ms: c.ms, ok: c.ok, in: c.promptTokens, out: c.outputTokens, think: c.thoughtsTokens, model: c.modelVersion })),
+    link: meta.link ? { unproven: meta.link.unproven ?? [], after_receipt_files: meta.link.afterReceipt?.length ?? 0,
+      ledger_rows: meta.link.ledger?.length ?? 0, ledger_item_rows: meta.link.ledgerItems?.length ?? 0,
+      formats: Object.fromEntries(Object.entries(meta.link.formats ?? {}).map(([k, v]) => [k, { pinned: !!v.pin, method: v.method, candidates: v.candidates.length }])) } : null,
+    received_files: meta.received?.length ?? 0, manifest_roles: roles, flags: (meta.flags ?? []).map((f) => f.code), unresolved_codes: codes,
+    images: { total: imgs.length, ok: imgs.filter((i) => i.ok).length, models: [...new Set(imgs.filter((i) => i.ok).map((i) => i.model))] },
+    charts: ((data.charts ?? []) as unknown[]).length, references_in_document: ((data.nrefs ?? []) as unknown[]).length,
+    compare: cmp ? { counts: cmp.counts, by_code: cmp.byCode, by_category: cmp.byCategory,
+      references: { source: cmp.references.source, document: cmp.references.document, links: cmp.references.links,
+        missing_in_document: cmp.references.missingInDocument.length, url_changed: cmp.references.urlChanged.length, missing_on_page: cmp.references.missingOnPage.length } } : null,
+    has_html_sha256: !!meta.html_sha256,
   });
 }

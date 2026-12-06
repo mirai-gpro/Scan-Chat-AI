@@ -20,16 +20,48 @@ export const GET: APIRoute = async (ctx) => {
     .select('source_key').eq('diagnostic_user_id',v.uid)
     .neq('status','superseded').order('received_at',{ascending:false}).limit(1).maybeSingle();
   if (receiptErr || !latestReceipt?.source_key) return new Response('No current Elith report',{status:404,headers:{'cache-control':'no-store'}});
-  const {data,error} = await db.from('report_v2_versions')
-    .select('html,status,source_key').eq('diagnostic_user_id',v.uid)
-    .eq('source_key',latestReceipt.source_key)
-    .in('status',statuses).limit(1).maybeSingle();
+  // 管理者だけ: ?run=reproduce で実データの見本再現 (固定した受領世代) の版を見る。利用者には出さない。
+  //   &view=compare で A (Elith 原文) / B (Gemini 原稿) / C (紙面) の突き合わせ結果。
+  const reproduce = v.isAdmin && ctx.url.searchParams.get('run') === 'reproduce';
+  if (reproduce && ctx.url.searchParams.get('view') === 'compare') return compareView(db, v.uid);
+  const q = db.from('report_v2_versions').select('html,status,source_key').eq('diagnostic_user_id',v.uid);
+  const {data,error} = reproduce
+    ? await q.like('source_key','reproduce:%').in('status',statuses).order('completed_at',{ascending:false}).limit(1).maybeSingle()
+    : await q.eq('source_key',latestReceipt.source_key).in('status',statuses).limit(1).maybeSingle();
   if (error) return new Response('Report lookup failed',{status:503,headers:{'cache-control':'no-store'}});
   if (!data?.html) return new Response('Report not generated yet',{status:404,headers:{'cache-control':'no-store'}});
   const html = String(data.html).replace('</body>', '<script src="/report-v2-print.js" defer></script></body>');
   return new Response(html,{
     headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store',
       'x-content-type-options':'nosniff','referrer-policy':'no-referrer',
-      'content-security-policy':"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"}
+      'content-security-policy':"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"}
   });
 };
+
+const esc = (x: unknown) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+/** 管理者専用: 見本再現の A/B/C 突き合わせと入力対応の証跡。本文の抜粋を含むので利用者には出さない。 */
+async function compareView(db: any, uid: string): Promise<Response> {
+  const {data,error} = await db.from('report_v2_versions').select('status,source_key,completed_at,timings,meta:generation->reproduce,unresolved:generation->unresolved')
+    .eq('diagnostic_user_id',uid).like('source_key','reproduce:%').order('started_at',{ascending:false}).limit(1).maybeSingle();
+  if (error) return new Response('Report lookup failed',{status:503,headers:{'cache-control':'no-store'}});
+  if (!data) return new Response('Not generated yet',{status:404,headers:{'cache-control':'no-store'}});
+  const m = data.meta ?? {};
+  const c = m.compare ?? { findings: [], byCategory: {}, references: {} };
+  const rows = (c.findings ?? []).map((f: any) => `<tr><td>${esc(f.category)}</td><td>${esc(f.code)}</td><td>${esc(f.path)}</td><td>${esc(f.detail)}</td><td>${esc(f.excerpt)}</td></tr>`).join('');
+  const link = Object.entries(m.link?.formats ?? {}).map(([k, x]: [string, any]) => `<tr><td>${esc(k)}</td><td>${esc(x.pin)}</td><td>${esc(x.method)}</td><td>${esc(JSON.stringify(x.candidates))}</td></tr>`).join('');
+  const unresolved = (data.unresolved ?? []).map((u: any) => `<tr><td>${esc(u.code)}</td><td>${esc(u.path)}</td><td>${esc(u.message)}</td></tr>`).join('');
+  const html = `<!doctype html><meta charset="utf-8"><title>V2 reproduce compare</title>
+<style>body{font:14px/1.5 sans-serif;margin:24px}table{border-collapse:collapse;margin:8px 0 24px}td,th{border:1px solid #ccc;padding:4px 6px;vertical-align:top}th{background:#eef}</style>
+<h1>V2 見本再現: A/B/C 突き合わせ (管理者のみ)</h1>
+<p>状態 ${esc(data.status)} / 受領世代 ${esc(m.pins ? Object.keys(m.pins).length : 0)} format 固定 / 完了 ${esc(data.completed_at)}</p>
+<p>件数 ${esc(JSON.stringify(c.counts))} / 分類 ${esc(JSON.stringify(c.byCategory))}</p>
+<p>参考資料 ${esc(JSON.stringify(c.references))}</p>
+<h2>入力の対応 (納品 ↔ 受領)</h2><p>受領時刻 ${esc(m.link?.receivedAt)} / 未証明 ${esc((m.link?.unproven ?? []).join(', '))} / 受領後の納品 ${esc((m.link?.afterReceipt ?? []).length)} 件</p>
+<table><tr><th>format</th><th>固定</th><th>根拠</th><th>候補</th></tr>${link}</table>
+<p>納品台帳 ${esc(JSON.stringify(m.link?.ledger ?? []))}</p>
+<h2>未解決</h2><table><tr><th>code</th><th>path</th><th>message</th></tr>${unresolved}</table>
+<h2>突き合わせの指摘</h2><table><tr><th>分類</th><th>code</th><th>path</th><th>detail</th><th>抜粋</th></tr>${rows}</table>
+<h2>ファイル台帳 (使用/除外)</h2><table><tr><th>side</th><th>key</th><th>sha256</th><th>役割</th><th>理由</th></tr>${(m.manifest ?? []).map((r: any) => `<tr><td>${esc(r.sourcePrefix)}</td><td>${esc(r.relativeKey)}</td><td>${esc(String(r.sha256).slice(0, 16))}…</td><td>${esc(r.selectedRole)}</td><td>${esc(r.selectionReason ?? r.excludedReason)}</td></tr>`).join('')}</table>`;
+  return new Response(html,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer',
+    'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"}});
+}

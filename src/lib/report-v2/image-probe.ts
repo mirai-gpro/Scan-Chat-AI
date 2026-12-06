@@ -135,15 +135,19 @@ export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; l
   // 実受領 (Elith) の報告書を先に、次に合成の検証報告書。写真が欠けて止まった回だけが対象。
   const real = await db.from('report_v2_versions').select('id,source_key,status,document,generation')
     .like('source_key', 'output/user/%').eq('status', 'needs_review').order('started_at', { ascending: false }).limit(10);
+  // 実データの見本再現 (reproduce-run.ts) も実受領と同じ扱い (写真の欠けだけを埋める・文章は作り直さない)
+  const repro = await db.from('report_v2_versions').select('id,source_key,status,document,generation')
+    .like('source_key', 'reproduce:%').eq('status', 'needs_review').order('started_at', { ascending: false }).limit(3);
   const syn = await db.from('report_v2_versions').select('id,source_key,status,document,generation')
     .eq('diagnostic_user_id', SYN_UID).like('source_key', 'synthetic:%').in('status', ['ready', 'needs_review'])
     .order('started_at', { ascending: false }).limit(1);
   if (real.error || syn.error) return { status: 'v2_store_unavailable' };
+  const reproRows = repro.error ? [] : (repro.data ?? []);
   const hasGap = (r: { document?: ReportV2Document | null }) => {
     const v = r.document?.visuals;
     return !!v && ((v.trace.missingPhotos ?? []).some((s) => !v.images?.[s as ImageSlot]) || Object.keys(v.prompts ?? {}).some((s) => !v.images?.[s as ImageSlot]));
   };
-  const row = [...(real.data ?? []), ...(syn.data ?? [])].find(hasGap) ?? (syn.data ?? [])[0];
+  const row = [...(real.data ?? []), ...reproRows, ...(syn.data ?? [])].find(hasGap) ?? (syn.data ?? [])[0];
   const doc = row?.document as ReportV2Document | null;
   if (!row || !doc?.visuals) return { status: 'no_report' };
   const filled = doc.visuals.images ?? {};
