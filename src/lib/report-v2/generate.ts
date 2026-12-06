@@ -180,6 +180,8 @@ export async function generateManuscript(
       revision_rule: KEEP_LENGTH + ' Replace every invalid evidence_id with an EXISTING fact_id or elith evidence_id from valid_evidence_ids. For coverage_missing, explain the listed items inside that chapter and cite their ids. For quality_* issues, rewrite the sentence so it explains this person\'s values, answers or trends naturally and concretely.',
 
     }));
+    // JSON にならなかった再編集は、残りの回数で同じ依頼をやり直す (前の原稿のまま)
+    if (!next && revisions < MAX_REVISIONS && /unparsable/.test(trace.rounds[trace.rounds.length - 1]?.error ?? '')) continue;
     if (!next) {
       // 再編集が応答しなかった: 直前の原稿と未解決を残して要確認 (原稿は書き換えない)
       trace.status = 'needs_review';

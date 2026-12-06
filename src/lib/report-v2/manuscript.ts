@@ -122,7 +122,13 @@ export type ParseResult =
 /** LLM 応答 (JSON 文字列) → Manuscript。JSON でなければ失敗 (文章を推測で組まない)。 */
 export function parseManuscript(raw: string, meta: TextMeta): ParseResult {
   let j: unknown;
-  try { j = JSON.parse(raw.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')); } catch { return { ok: false, error: 'unparsable' }; }
+  // JSON の前後に説明やコードフェンスが付いた応答も、本体の { … } だけを取り出して読む (文章には触れない)
+  const body = raw.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '');
+  try { j = JSON.parse(body); } catch {
+    const a = body.indexOf('{'), b = body.lastIndexOf('}');
+    try { if (a < 0 || b <= a) throw new Error('no object'); j = JSON.parse(body.slice(a, b + 1)); }
+    catch { return { ok: false, error: 'unparsable' }; }
+  }
   if (!j || typeof j !== 'object' || Array.isArray(j)) return { ok: false, error: 'not_an_object' };
   const issues: ManuscriptIssue[] = [];
   const manuscript = read(SHAPE, j, '', meta, issues) as Manuscript;

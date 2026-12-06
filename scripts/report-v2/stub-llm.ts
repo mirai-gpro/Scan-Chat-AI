@@ -13,7 +13,7 @@ export type StubMode =
   | 'fabricate_then_fix' | 'fabricate_always'
   | 'missing_chapter' | 'unknown_evidence' | 'semantic_mismatch'
   | 'audit_flags' | 'audit_once' | 'audit_unavailable'
-  | 'quality_once' | 'coverage_then_fix';
+  | 'quality_once' | 'coverage_then_fix' | 'revise_unparsable_once' | 'preamble';
 
 type InFact = {
   fact_id: string; domain: string; item: string; value: number | string; unit: string | null;
@@ -147,6 +147,7 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
 export function stubTransport(mode: StubMode = 'ok'): LlmTransport & { calls: string[] } {
   const calls: string[] = [];
   let audits = 0;
+  let revises = 0;
   return {
     model: `stub:${mode}`,
     calls,
@@ -169,13 +170,16 @@ export function stubTransport(mode: StubMode = 'ok'): LlmTransport & { calls: st
         return JSON.stringify({ issues: [], quality: { chapters: [{ chapter: 'summary', specificity: 4, linkage: 4, clarity: 4, naturalness: 4, comment: '（スタブ）' }], findings: [] } });
       }
       const revise = u.task === 'revise';
-      return JSON.stringify(stubManuscript(u.input, {
+      if (revise) revises++;
+      if (mode === 'revise_unparsable_once' && revise && revises === 1) return 'not json';
+      const body = JSON.stringify(stubManuscript(u.input, {
         fabricate: mode === 'fabricate_always' || (mode === 'fabricate_then_fix' && !revise),
         missing: mode === 'missing_chapter',
         unknown: mode === 'unknown_evidence',
-        skipCoverage: mode === 'coverage_then_fix' && !revise,
+        skipCoverage: (mode === 'coverage_then_fix' || mode === 'revise_unparsable_once') && !revise,
         mismatch: mode === 'semantic_mismatch',
       }));
+      return mode === 'preamble' ? 'Here is the JSON:\n```json\n' + body + '\n```\nDone.' : body;
     },
   };
 }
