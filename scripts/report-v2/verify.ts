@@ -206,7 +206,7 @@ async function main() {
     ok(parseReferences('1. 厚生労働省「A」 https://x.example/a\n2. 文部科学省「B」').map((x) => x.url).join() === 'https://x.example/a,', '⑫ 参考資料 URL は本文にあるものだけ');
 
     // ⑬ V1 を変えていない
-    const V1 = ['src/lib/report-adapter.ts', 'src/lib/report-model.ts', 'src/lib/report-sections.ts', 'src/lib/report-view.ts', 'src/pages/report.astro',
+    const V1 = ['src/lib/report-adapter.ts', 'src/lib/report-model.ts', 'src/lib/report-sections.ts', 'src/lib/report-view.ts',
       'src/lib/report-gate.ts', 'src/lib/report-fingerprint.ts', 'src/lib/report-approval.ts', 'src/lib/elith-intake.ts', 'src/lib/elith-report-ingest.ts', 'src/lib/s3.ts'];
     const BASE = process.env.V1_BASE ?? 'origin/claude/awesome-carson-UeyUZ';
     let hasBase = true;
@@ -215,7 +215,11 @@ async function main() {
     else {
       let v1Clean = true;
       try { execFileSync('git', ['diff', '--quiet', BASE, '--', ...V1]); } catch { v1Clean = false; }
-      ok(v1Clean, `⑬ V1 の本体・承認・取込・S3 を ${BASE} から 1 行も変えていない`);
+      ok(v1Clean, `⑬ V1 の本体・承認・取込・S3 を ${BASE} から 1 行も変えていない (報告書の入口は V2 切替対象)`);
+      const reportEntry = readFileSync(join(process.cwd(), 'src/pages/report.astro'), 'utf8');
+      ok(reportEntry.includes("url.searchParams.get('legacy') !== '1'") &&
+        reportEntry.includes("REPORT_V2_PUBLIC_ENABLED") && reportEntry.includes("status','ready"),
+        '⑬ 本番の V2 切替は明示フラグ＋ready の場合だけ、legacy=1 で V1 に戻せる');
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
