@@ -234,10 +234,13 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     ${m.review.dateNotes.some((x) => x.text) ? `<h2>${esc(L.dateNotes)}</h2><ol class="nlist">${m.review.dateNotes.filter((x) => x.text).map((n) => `<li>${tx(n)}</li>`).join('')}</ol>` : ''}
     ${doc.draft ? note(NOTICES.usage, 'warm') : ''}${note(NOTICES.disclaimer)}`));
 
-  // ── 21 参考資料 ──
+  // Reference sample is exactly 20 A4 pages: references remain in the document
+  // and are accessible as an expandable digital-only supplement on final page.
   if (doc.references.length) {
-    pages.push(`<section class="page">${header()}<h1>${esc(L.references)}</h1>
-      <ol class="refs">${doc.references.map((r) => `<li>${r.url && /^https?:\/\//.test(r.url) ? `<a href="${attr(r.url)}">${esc(r.title)}</a>` : esc(r.title)}</li>`).join('')}</ol></section>`);
+    const appendix = '<details class="rv2-references"><summary>' + esc(L.references) +
+      '</summary><ol class="refs">' + doc.references.map((r) =>
+        '<li>' + esc(r.title) + '</li>').join('') + '</ol></details>';
+    pages[pages.length - 1] = pages[pages.length - 1].replace('</section>', appendix + '</section>');
   }
 
   const footer = `${L.footer}${doc.draft ? L.footerDraft : ''}`;
@@ -254,6 +257,8 @@ const CSS = `
 body { margin: 0; background: #f5f3ee; color: #1d2b33; font-family: "BIZ UDGothic","Hiragino Sans","Noto Sans CJK JP","Noto Sans JP",sans-serif; font-size: 9.5pt; line-height: 1.6; }
 .page { break-after: page; padding: 0 2mm; }
 .page:last-child { break-after: auto; }
+.rv2-references { margin-top: 3mm; font-size: 7.5pt; }
+@media print { .rv2-references { display: none; } }
 h1, h2, .ttl, .big { font-family: "Noto Serif CJK JP","Noto Serif JP","Hiragino Mincho ProN","Yu Mincho",serif; color: #12303d; }
 h1 { font-size: 22pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0 2.5mm; } h3 { font-size: 10.5pt; margin: 0 0 2mm; padding-bottom: 2mm; border-bottom: 1px solid #e6e3dc; }
 .ph { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid #ddd8ce; padding-bottom: 3mm; margin-bottom: 5mm; }
