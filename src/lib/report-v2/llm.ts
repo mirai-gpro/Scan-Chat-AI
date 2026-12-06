@@ -222,7 +222,7 @@ export async function geminiTransport(apiKey: string, model: string, onCall?: (r
           if (err.status === 429 || /\b429\b/.test(String(err.message))) {
             const d = diagnoseError(429, err.body ?? '');
             const retry = /"retryDelay"\s*:\s*"([^"]+)"/.exec(err.body ?? '')?.[1] ?? '';
-            quota = `quota=${d.quotaId ?? '?'} value=${d.quotaValue ?? '?'} tier=${d.tier ?? '?'} retry=${retry || '?'}`;
+            quota = `project=${d.consumer ?? '?'} quota=${d.quotaId ?? '?'} value=${d.quotaValue ?? '?'} tier=${d.tier ?? '?'} retry=${retry || '?'}`;
           }
           return [String(err.message ?? e), quota, provider].filter(Boolean).join(' | ').slice(0, 500);
         })() });
