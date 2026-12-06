@@ -9,7 +9,7 @@
  */
 import type { EvidenceText, Manuscript, ManuscriptIssue } from './types';
 
-type Node =
+export type Node =
   | { t: 'text' }
   | { t: 'ids' }
   | { t: 'enum'; values: readonly string[] }
@@ -30,6 +30,7 @@ export const ACTION_THEMES = ['diet', 'exercise', 'sleep', 'alcohol', 'checkup']
  */
 export const SHAPE: Node = obj({
   actions: list(obj({ theme: { t: 'enum', values: ACTION_THEMES }, title: TXT, description: TXT, tracking: TXT }), 5, 5),
+  actionsIntro: TXT,
   summary: obj({ lead: TXT, strengths: list(TXT, 1, 5), improvements: list(TXT, 0, 5), priority: TXT }),
   diet: obj({
     lead: TXT, focus: list(TXT, 1, 4), good: list(TXT, 1, 4),
@@ -78,7 +79,7 @@ export interface TextMeta { model: string; promptVersion: string; generatedAt: s
 
 const issue = (path: string, code: string, message: string): ManuscriptIssue => ({ path, code, message, source: 'program' });
 
-function read(node: Node, raw: unknown, path: string, meta: TextMeta, issues: ManuscriptIssue[]): unknown {
+export function readNode(node: Node, raw: unknown, path: string, meta: TextMeta, issues: ManuscriptIssue[]): unknown {
   switch (node.t) {
     case 'text': {
       const r = raw as { text?: unknown; evidence_ids?: unknown } | null;
@@ -103,15 +104,15 @@ function read(node: Node, raw: unknown, path: string, meta: TextMeta, issues: Ma
       else if (arr.length < node.min || arr.length > node.max) {
         issues.push(issue(path, 'count_out_of_range', `件数は ${node.min === node.max ? node.min : `${node.min}〜${node.max}`} 件 (現在 ${arr.length} 件)`));
       }
-      return arr.map((x, i) => read(node.of, x, `${path}[${i}]`, meta, issues));
+      return arr.map((x, i) => readNode(node.of, x, `${path}[${i}]`, meta, issues));
     }
     case 'obj': {
       const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
       if (!o) issues.push(issue(path || '(root)', 'structure_missing', 'オブジェクトがありません'));
-      return Object.fromEntries(Object.entries(node.fields).map(([k, v]) => [k, read(v, o?.[k], path ? `${path}.${k}` : k, meta, issues)]));
+      return Object.fromEntries(Object.entries(node.fields).map(([k, v]) => [k, readNode(v, o?.[k], path ? `${path}.${k}` : k, meta, issues)]));
     }
     case 'nullable':
-      return raw === null || raw === undefined ? null : read(node.of, raw, path, meta, issues);
+      return raw === null || raw === undefined ? null : readNode(node.of, raw, path, meta, issues);
   }
 }
 
@@ -131,7 +132,7 @@ export function parseManuscript(raw: string, meta: TextMeta): ParseResult {
   }
   if (!j || typeof j !== 'object' || Array.isArray(j)) return { ok: false, error: 'not_an_object' };
   const issues: ManuscriptIssue[] = [];
-  const manuscript = read(SHAPE, j, '', meta, issues) as Manuscript;
+  const manuscript = readNode(SHAPE, j, '', meta, issues) as Manuscript;
   return { ok: true, manuscript, issues };
 }
 

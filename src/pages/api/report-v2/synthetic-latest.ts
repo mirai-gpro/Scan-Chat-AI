@@ -40,6 +40,7 @@ export const GET: APIRoute = async ({ url }) => {
     return new Response(JSON.stringify((data ?? []).map((r: { generation: unknown }) => r.generation)), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   }
   if (url.searchParams.get('reproduce') === '1') return reproduceSummary(sb);
+  if (url.searchParams.get('revised') === '1') return revisedSummary(sb);
   if (url.searchParams.get('live') === '1') return liveSummary(sb, Number(url.searchParams.get('days') || 7));
   // ?model=gemini-3.5-flash でモデルごとの最新 (比較用)。英数字と . - だけ受ける
   const mq = url.searchParams.get('model') ?? '';
@@ -97,6 +98,38 @@ async function liveSummary(sb: any, daysRaw: number) {
  * 実データの見本再現の結果を **件数とコードだけ** 返す (uid・氏名・本文・検査値・抜粋・日付は返さない)。
  * 抜粋つきの突き合わせ結果は管理者の画面 (`/report-v2?run=reproduce&view=compare`) でだけ見る。
  */
+/**
+ * 章だけの改訂 (`chapter-revise.ts`) の最新 1 件の**件数とコードだけ** (2026-12-07)。
+ * 本文・項目名・値・uid・キー・どの系統が範囲外かは返さない。
+ */
+async function revisedSummary(sb: any) {
+  const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
+    .select('source_key,status,error,attempt_count,started_at,completed_at,rev:generation->chapterRevision,brief:document->brief,html')
+    .like('source_key', 'revised:%').order('started_at', { ascending: false }).limit(1).maybeSingle();
+  const res = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+  if (error) return res({ status: 'lookup_failed' }, 503);
+  if (!data) return res({ status: 'not_started' }, 404);
+  type Rev = { content_revision?: string; model?: string; changed?: string[]; rejected_fixes?: { reason: string }[]; fixes_by_problem?: Record<string, number>; unresolved?: { code: string }[]; rounds?: { ok: boolean; issues: number; ms: number; error?: string }[]; ms?: number };
+  const rev = (data.rev ?? {}) as Rev;
+  type BI = { system?: string; supplementary?: boolean };
+  const br = (data.brief ?? {}) as { keyFindings?: BI[]; findingGroups?: { system: string }[] };
+  const html = String(data.html ?? '');
+  const count = (re: RegExp) => (html.match(re) ?? []).length;
+  const codes: Record<string, number> = {};
+  for (const u of rev.unresolved ?? []) codes[u.code] = (codes[u.code] ?? 0) + 1;
+  return res({
+    status: data.status, error: data.error ? String(data.error).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '<id>').slice(0, 160) : null, attempts: data.attempt_count,
+    content_revision: rev.content_revision ?? null, model: rev.model ?? null, started_at: data.started_at, completed_at: data.completed_at, ms: rev.ms ?? null,
+    changed_paths: (rev.changed ?? []).map((p) => p.replace(/\[\d+\]/g, '[]')).reduce<Record<string, number>>((a, p) => ((a[p] = (a[p] ?? 0) + 1), a), {}),
+    wording_fixes_by_problem: rev.fixes_by_problem ?? {}, rejected_fixes: (rev.rejected_fixes ?? []).map((r) => r.reason),
+    unresolved_codes: codes, rounds: (rev.rounds ?? []).map((r) => ({ ok: r.ok, issues: r.issues, ms: r.ms, error: r.error ? 'error' : null })),
+    // 患者の所見の中身 (どの系統が範囲外か) は出さない。並びが規則どおりかだけ。
+    order_check: { key_findings: (br.keyFindings ?? []).length, supplementary_after_main: (br.keyFindings ?? []).every((i, k, a) => !i.supplementary || a.slice(k).every((j) => j.supplementary)) },
+    page: { sections: count(/<section class="page/g), cover_footer: /data-cover-pageno/.test(html), first_page_margin0: /@page :first \{ margin: 0; \}/.test(html),
+      acts_intro: /class="acts-intro"/.test(html), double_honorific: /様様/.test(html), charts: count(/class="chart card"/g), photos: count(/background-image:url\('data:image/g) },
+  });
+}
+
 async function reproduceSummary(sb: any) {
   const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
     .select('source_key,status,error,attempt_count,started_at,completed_at,updated_at,timings,calls,gen:generation->status,gen_error:generation->error,unresolved:generation->unresolved,meta:generation->reproduce,vis:document->visuals->trace,nrefs:document->references,charts:document->visuals->charts')

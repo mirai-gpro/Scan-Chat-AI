@@ -20,9 +20,15 @@ import type { EvidenceBundle, Fact } from './types';
 export interface BriefItem {
   factId: string; name: string; value: number | string; unit: string | null; reference: string;
   status: 'high' | 'low' | 'in' | null;
-  /** 基準値からの外れ具合 (割合)。順位付けだけに使う。 */
+  /** 基準値からの外れ具合 (割合)。順位付けの最後の手掛かりだけに使う。 */
   deviation: number | null;
   date: string | null; source: string;
+  /** 系統キー (systemOf)。 */
+  system?: string;
+  /** 優先度 (prioritizeBrief)。系統・生活習慣との結び付き・推移の有無から組む。医学的な判定ではない。 */
+  priority?: number;
+  /** 補足扱い (系統に属さない項目。例: 視力)。紙面では主要所見の後ろに小さく置く。 */
+  supplementary?: boolean;
 }
 export interface BriefGroup {
   /** 系統キー (kidney / uric_acid / glucose / lipid / liver / blood_pressure / body / other)。 */
@@ -72,7 +78,7 @@ const SYSTEMS: [string, RegExp][] = [
   ['blood_pressure', /血圧/],
   ['body', /BMI|腹囲|体重|体脂肪/i],
 ];
-const systemOf = (name: string) => SYSTEMS.find(([, re]) => re.test(name))?.[0] ?? 'other';
+export const systemOf = (name: string) => SYSTEMS.find(([, re]) => re.test(name))?.[0] ?? 'other';
 
 /** 問診の設問 → テーマ。 */
 const THEMES: [string, RegExp][] = [
@@ -146,7 +152,8 @@ export function buildReportBrief(b: EvidenceBundle): ReportBrief {
     };
   });
   // 紙面の推移章は血液検査 (年 3 回の系列)。健診の系列は要約の手掛かりとして残す。
-  const bloodTrends = trends.filter((t) => t.source === 'BloodTestData').slice(0, 4);
+  // (順位は下の prioritizeBrief で付け直す。ここでは仮の並び)
+  let bloodTrends = trends.filter((t) => t.source === 'BloodTestData').slice(0, 4);
 
   const aiTop = b.facts.filter((f) => f.domain === 'ai_prediction').sort((x, y) => Number(y.value) - Number(x.value)).slice(0, 5).map(item);
   const geneticTop = b.facts.filter((f) => f.domain === 'genetic').sort((x, y) => Number(y.value) - Number(x.value)).slice(0, 5).map(item);
@@ -160,6 +167,11 @@ export function buildReportBrief(b: EvidenceBundle): ReportBrief {
       if (ans.length) relations.push({ system: g.system, theme: th, labFactIds: g.outOfRange.map((i) => i.factId), answerFactIds: ans.map((a) => a.factId) });
     }
   }
+
+  const pr = prioritizeBrief({ checkupDate, keyFindings, findingGroups, goodItems, trends, aiTop: [], geneticTop: [], lifestyle, relations, chapters: [] });
+  keyFindings.splice(0, keyFindings.length, ...pr.keyFindings);
+  findingGroups.splice(0, findingGroups.length, ...pr.findingGroups);
+  bloodTrends = rankTrends(pr, trends.filter((t) => t.source === 'BloodTestData' && t.points >= 2)).slice(0, 4);
 
   const ids = (xs: { factId: string }[]) => xs.map((x) => x.factId);
   const ans = (th: string) => lifestyle.filter((a) => a.theme === th);
@@ -199,6 +211,56 @@ export function buildReportBrief(b: EvidenceBundle): ReportBrief {
     items: ids(geneticTop), mustCover: [{ key: 'genetic:top', label: geneticTop[0].name, anyOf: [geneticTop[0].factId] }] });
 
   return { checkupDate, keyFindings, findingGroups, goodItems, trends, aiTop, geneticTop, lifestyle, relations, chapters };
+}
+
+/**
+ * 重要所見の順位 (発注者指示 2026-12-06「外れ幅の大きさだけで並べない」)。
+ *
+ * 外れ幅 (割合) だけで並べると、基準範囲の狭い項目 (視力など) が腎機能・尿酸・血糖より上に来る。
+ * 順位は次の手掛かりを足し合わせて決める。**病名・値・項目の並びを固定で書かない。**
+ *   1. 系統に分類できる検査項目か (分類表 SYSTEMS。分類できない項目は補足扱い)
+ *   2. 同じ系統に、問診の回答と一緒に見直す組み合わせ (relations) があるか = 生活習慣との結び付き
+ *   3. 同じ項目・同じ系統の推移 (過去分) があるか = 経過を追える
+ *   4. 同じ系統で基準範囲外の項目がいくつあるか
+ *   5. 最後に外れ幅 (同点のときだけ)
+ * 保存済みの brief にもそのまま掛けられる (冪等)。値・項目は 1 つも足さない・消さない。
+ */
+export function prioritizeBrief(br: ReportBrief): ReportBrief {
+  const relSys = new Set(br.relations.map((r) => r.system));
+  const trendNames = new Set(br.trends.map((t) => t.name));
+  const trendSys = new Set(br.trends.map((t) => systemOf(t.name)));
+  const outBySys = new Map<string, number>();
+  for (const i of br.keyFindings) { const s = systemOf(i.name); outBySys.set(s, (outBySys.get(s) ?? 0) + 1); }
+  const score = (i: BriefItem) => {
+    const s = systemOf(i.name);
+    if (s === 'other') return 0;
+    return 4 + (relSys.has(s) ? 2 : 0) + (trendNames.has(i.name) ? 2 : trendSys.has(s) ? 1 : 0) + Math.min(2, (outBySys.get(s) ?? 1) - 1);
+  };
+  const tag = (i: BriefItem): BriefItem => { const s = systemOf(i.name); return { ...i, system: s, priority: score(i), supplementary: s === 'other' }; };
+  const byPriority = (a: BriefItem, b: BriefItem) => (b.priority ?? 0) - (a.priority ?? 0) || (b.deviation ?? 0) - (a.deviation ?? 0);
+  const keyFindings = br.keyFindings.map(tag).sort(byPriority);
+  const findingGroups = br.findingGroups.map((g) => ({ ...g, outOfRange: g.outOfRange.map(tag).sort(byPriority) }))
+    .sort((a, b) => (b.outOfRange[0]?.priority ?? 0) - (a.outOfRange[0]?.priority ?? 0)
+      || (b.outOfRange[0]?.deviation ?? 0) - (a.outOfRange[0]?.deviation ?? 0));
+  const goodItems = br.goodItems.map(tag);
+  return { ...br, keyFindings, findingGroups, goodItems };
+}
+
+/**
+ * 推移ページに載せる系列の並び。重要所見と同じ項目 → 同じ系統 → その他 の順 (同順位は元の順)。
+ * 系列の中身 (日付・値) は触らない。検査種別・点数の絞り込みは呼び出し側。
+ */
+export function rankTrends<T extends { name: string }>(br: Pick<ReportBrief, 'keyFindings'>, list: T[]): T[] {
+  const key = br.keyFindings.filter((i) => !i.supplementary && systemOf(i.name) !== 'other');
+  const names = key.map((i) => i.name);
+  const systems = key.map((i) => systemOf(i.name));
+  const rank = (t: T) => {
+    const a = names.indexOf(t.name);
+    if (a >= 0) return a;
+    const b = systems.indexOf(systemOf(t.name));
+    return b >= 0 ? 100 + b : 1000;
+  };
+  return list.map((t, i) => ({ t, i })).sort((x, y) => rank(x.t) - rank(y.t) || x.i - y.i).map(({ t }) => t);
 }
 
 /** LLM へ渡す形 (章ごと)。 */

@@ -20,7 +20,7 @@ import type { EvidenceBundle } from './types';
  */
 import { diagnoseError } from './visuals';
 export const REPORT_V2_DEFAULT_MODEL = 'gemini-3.5-flash';
-export const PROMPT_VERSION = 'report-v2-manuscript/3.0';
+export const PROMPT_VERSION = 'report-v2-manuscript/3.1';
 /** 入力の上限 (文字数)。超えたら切り詰めずに失敗させる。 */
 export const MAX_INPUT_CHARS = 600_000;
 
@@ -83,6 +83,8 @@ const RULES = [
   '【禁止】診断の断定、治癒や効果の約束、受診時期の指定、薬や治療の指示、恐怖をあおる言い方、叱責・恥を与える言い方をしない。',
   '【範囲外の値】is_current_checkup が true で range_vs_reference が high/low の検査値は、すべて findings のどれかの factIds に入れる。findings は chapter_briefs.finding_groups ごとに 1 件、同じ順で書く。',
   '【材料】AI疾病予測・遺伝子の事実がある場合だけ解説を書く。無い場合は null。held_items は掲載保留なので触れない。',
+  '【章ごとの書き方】actionsIntro は表紙の「今月から始める 5 つの行動」の下に置く 2 文 (合計 80 字以内) で、5 つの行動に取り組む姿勢を短く伝える (数値を入れない)。diet.fourWeek は各週 3〜4 文で、その週に取り組む具体的な行動・食事やメニューの例・週末の振り返り方を書く (「第1週」などの見出しは文に入れない。見出しは紙面が付ける)。exercise.activities[].description は 2〜3 文で、やり方・強さの目安 (「会話ができる程度」など言葉で)・注意点を書く (新しい回数や時間の数値は作らない)。これらは「1 項目 1〜2 文」の例外。',
+  '【表記】読者自身の行動に尊敬語の受け身を使わない (「ウォーキングを行われている」ではなく「ウォーキングを続けている」)。同音異義語を取り違えない (姿勢は「体勢」、組織は「体制」)。単位は facts の unit をそのまま使う (eGFR などは facts の表記どおり)。問診の回答を引くときは、回答の語 (量・単位・飲み物の種類) を変えたり別の語に置き換えたりしない。入力に書かれていない事柄を断定しない。',
   '【形式】マークアップ・URL・箇条書き記号を文に入れない。1 文 240 字以内。diet.menus は18品・exercise.activities は11種目・diet.weekly と diet.fourWeek は各4件・diet.foodChoices は5件 (主食・主菜・副菜・飲み物・調理法)・checkSheets.exercise は activities に対応する11件。diet.weekly は各週の見出し (40 字以内の1文)。チェック項目は「〜した」で終わる20文字以内。字数を埋めるための言い換えや章をまたぐ同じ文の繰り返しをしない。',
 ].join('\n');
 

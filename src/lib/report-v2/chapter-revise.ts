@@ -1,0 +1,269 @@
+/**
+ * 保存済みの V2 報告書を「必要な章だけ」LLM で改訂する (発注者指示 2026-12-06 P1「内容の具体性」)。
+ *
+ * - **原稿全体・写真は作り直さない。** 対象は次だけ:
+ *     actionsIntro (表紙の導入・新設) / diet.fourWeek / exercise.activities / trends.commentary
+ *     ＋ 表記の誤り (尊敬語の受け身・同音異義語・単位・問診の語の置き換え・入力に無い断定) がある文だけ
+ * - 文章は LLM (Gemini) が書く。**プログラムは 1 文字も書き換えない** (差し替えるのは LLM が返した文そのもの)。
+ * - 返ってきた原稿は通常の生成と同じ検証 (構造・根拠 ID・数値・日付・範囲・禁止表現・網羅性) に通し、
+ *   変えた箇所に問題が残れば 1 回だけ LLM へ戻す。それでも残れば needs_review (公開不可)。
+ * - 既存の行・旧報告書は変えない。新しい行 (`revised:<版>:<元の source_key>`) として保存する。
+ *   表示側 (`pick-version.ts`) は同じ受領から作った版のうち新しいものを選ぶ。
+ * - 実データを使うのはこの認証済み worker の中だけ。応答・ログには件数とコードだけ。
+ */
+import { buildReportBrief, briefForLlm } from './brief';
+import { buildLlmInput, type LlmTransport } from './llm';
+import { readNode, SHAPE, toRaw, walkTexts, type Node, type TextMeta } from './manuscript';
+import { checkCoverage, validateManuscript } from './validate';
+import { renderReportV2, RENDER_VERSION } from './render';
+import type { ReportSource } from './source';
+import type { ElithSection, EvidenceBundle, EvidenceText, Manuscript, ManuscriptIssue, ReportV2Document } from './types';
+
+/** 改訂の版。上げると、まだこの版で改訂していない報告書がもう一度対象になる。 */
+export const CONTENT_REVISION = 'chapters-2026-12-07a';
+export const REVISE_PROMPT_VERSION = 'report-v2-chapter-revise/1.0';
+
+const fieldsOf = (n: Node) => (n.t === 'obj' ? n.fields : {});
+const S = fieldsOf(SHAPE);
+const TXT: Node = { t: 'text' };
+/** 改訂で書き直させる章 (形は SHAPE から取る = 二重管理しない)。 */
+const PART: Node = {
+  t: 'obj', fields: {
+    actionsIntro: S.actionsIntro ?? TXT,
+    diet: { t: 'obj', fields: { fourWeek: fieldsOf(S.diet).fourWeek } },
+    exercise: { t: 'obj', fields: { activities: fieldsOf(S.exercise).activities } },
+    trends: S.trends,
+  },
+};
+const REWRITE_PREFIXES = ['actionsIntro', 'diet.fourWeek', 'exercise.activities', 'trends.commentary'];
+
+function partSchema(node: Node): unknown {
+  switch (node.t) {
+    case 'text': return { type: 'object', properties: { text: { type: 'string' }, evidence_ids: { type: 'array', items: { type: 'string' } } }, required: ['text', 'evidence_ids'] };
+    case 'list': return { type: 'array', items: partSchema(node.of), minItems: node.min, maxItems: node.max };
+    case 'obj': return { type: 'object', properties: Object.fromEntries(Object.entries(node.fields).map(([k, v]) => [k, partSchema(v)])), required: Object.keys(node.fields) };
+    case 'enum': return { type: 'string', enum: [...node.values] };
+    case 'ids': return { type: 'array', items: { type: 'string' } };
+    case 'nullable': return partSchema(node.of);
+  }
+}
+export const REVISE_SCHEMA = {
+  type: 'object',
+  properties: {
+    chapters: partSchema(PART),
+    wording_fixes: { type: 'array', maxItems: 40, items: { type: 'object', properties: {
+      path: { type: 'string' }, problem: { type: 'string', enum: ['honorific', 'homophone', 'unit', 'answer_wording', 'unsupported_claim'] },
+      text: { type: 'string' }, evidence_ids: { type: 'array', items: { type: 'string' } } }, required: ['path', 'problem', 'text', 'evidence_ids'] } },
+  },
+  required: ['chapters', 'wording_fixes'],
+};
+
+export const SYSTEM_CHAPTER_REVISE = [
+  'あなたは健康報告書の執筆者です。既に書いた原稿 (previous_manuscript) のうち、指定した章だけを書き直します。他の章は書き直しません。',
+  '■ chapters: 次の 4 か所を書き直して返す。',
+  '  actionsIntro … 表紙の「今月から始める 5 つの行動」の下に置く 2 文 (合計 80 字以内)。previous_manuscript.actions の 5 つに取り組む姿勢を短く伝える。数値を入れない。',
+  '  diet.fourWeek … 4 件。各週 3〜4 文で、その週に取り組む具体的な行動、食事やメニューの例 (previous_manuscript.diet.menus から選んでよい)、週末の振り返り方を書く。文を「第1週」などの見出しで始めない (見出しは紙面が付ける)。',
+  '  exercise.activities … 11 件。group と name は前回と同じでよい。description は 2〜3 文で、やり方、強さの目安 (「会話ができる程度」など言葉で)、注意点を書く。新しい回数・時間の数値を作らない。',
+  '  trends.commentary … chapter_briefs の trends 章 (must_cover) が選んだ系列だけを、同じ検査種別・同じ項目の点で、最初と最後の日付と向きを正しく説明する。別の系列・別の検査の値を混ぜない。',
+  '■ wording_fixes: 上の 4 か所以外で、次の誤りがある文だけを挙げ、直した文を返す。誤りの無い文は挙げない。path は previous_manuscript の位置 (例 summary.strengths[1]・actions[2].description・exercise.lead)。',
+  '  honorific … 読者自身の行動に尊敬語の受け身を使っている (「ウォーキングを行われている」→「ウォーキングを続けている」)。',
+  '  homophone … 同音異義語の取り違え (姿勢の意味で「体制」と書いている、など)。',
+  '  unit … 単位が facts の unit と違う (eGFR などは facts の表記どおりに)。',
+  '  answer_wording … 問診の回答の語 (量・単位・飲み物の種類) を変えたり別の語に置き換えたりしている。回答の語のまま書き直す。',
+  '  unsupported_claim … 入力 (facts・Elith 原文) に書かれていない事柄を断定している。入力で言えることだけに直す。',
+  '  直すのは誤りの部分だけで、文の趣旨・長さ・根拠は変えない。',
+  '■ 共通の規則: すべての文に evidence_ids (facts の fact_id か Elith 原文の el:…) を付け、入力に実在する ID だけを使う。文に書く数値・日付はその根拠に在るものだけ。range_vs_reference が high/low の値を基準内と書かない。診断の断定・治療の指示・受診時期の指定・恐怖をあおる言い方をしない。マークアップ・URL・箇条書き記号を入れない。1 文 240 字以内。',
+].join('\n');
+
+type Raw = { chapters?: unknown; wording_fixes?: unknown };
+
+/** 原稿のパス ("a.b[2].c") の EvidenceText を取る/置く。 */
+function getAt(m: unknown, path: string): unknown {
+  return path.split(/\.|(?=\[)/).reduce<unknown>((o, k) => {
+    if (o == null) return undefined;
+    const i = /^\[(\d+)\]$/.exec(k);
+    return i ? (o as unknown[])[Number(i[1])] : (o as Record<string, unknown>)[k];
+  }, m);
+}
+function setAt(m: unknown, path: string, v: unknown): boolean {
+  const parts = path.split(/\.|(?=\[)/);
+  const last = parts.pop()!;
+  const parent = getAt(m, parts.join('.').replace(/\.\[/g, '['));
+  if (parent == null || typeof parent !== 'object') return false;
+  const i = /^\[(\d+)\]$/.exec(last);
+  if (i) (parent as unknown[])[Number(i[1])] = v; else (parent as Record<string, unknown>)[last] = v;
+  return true;
+}
+
+export interface MergeResult { manuscript: Manuscript; changed: string[]; rejectedFixes: { path: string; reason: string }[]; issues: ManuscriptIssue[] }
+
+/** LLM の応答を前回原稿へ差し込む。**文は LLM が返したものをそのまま使う。** */
+export function mergeRevision(prev: Manuscript, raw: Raw, meta: TextMeta): MergeResult {
+  const issues: ManuscriptIssue[] = [];
+  const part = readNode(PART, raw.chapters, '', meta, issues) as { actionsIntro: EvidenceText; diet: { fourWeek: EvidenceText[] }; exercise: { activities: Manuscript['exercise']['activities'] }; trends: Manuscript['trends'] };
+  const m = structuredClone(prev) as Manuscript;
+  m.actionsIntro = part.actionsIntro;
+  m.diet.fourWeek = part.diet.fourWeek;
+  m.exercise.activities = part.exercise.activities;
+  m.trends = part.trends;
+  const changed = [...REWRITE_PREFIXES];
+  const valid = new Set(walkTexts(prev).filter(({ t }) => t.text).map(({ path }) => path));
+  const rejectedFixes: MergeResult['rejectedFixes'] = [];
+  for (const f of Array.isArray(raw.wording_fixes) ? raw.wording_fixes as Record<string, unknown>[] : []) {
+    const path = String(f.path ?? '');
+    if (REWRITE_PREFIXES.some((p) => path === p || path.startsWith(p + '[') || path.startsWith(p + '.'))) { rejectedFixes.push({ path, reason: 'inside_rewritten_chapter' }); continue; }
+    if (!valid.has(path)) { rejectedFixes.push({ path, reason: 'unknown_path' }); continue; }
+    if (typeof f.text !== 'string' || !f.text) { rejectedFixes.push({ path, reason: 'empty_text' }); continue; }
+    const t = readNode(TXT, { text: f.text, evidence_ids: f.evidence_ids }, path, meta, issues) as EvidenceText;
+    if (setAt(m, path, t)) changed.push(path); else rejectedFixes.push({ path, reason: 'not_settable' });
+  }
+  return { manuscript: m, changed, rejectedFixes, issues };
+}
+
+/** 保存済みの文書から、検証と LLM 入力に使う束を組み直す (S3 は受領本文 1 ファイルだけ読む)。 */
+export async function bundleFromDocument(doc: ReportV2Document, src: ReportSource | null): Promise<EvidenceBundle> {
+  const elithSections: ElithSection[] = [];
+  let elithHealthAge: number | null = null;
+  const gen = doc.selectedGeneration;
+  if (src && gen && /^\d{4}_\d{2}_\d{2}$/.test(gen)) {
+    try {
+      const raw = JSON.parse(new TextDecoder().decode(await src.read('output', `date/${gen}/report_text.json`))) as Record<string, unknown>;
+      elithHealthAge = typeof raw.health_age === 'number' ? raw.health_age : null;
+      for (const [key, v] of Object.entries(raw)) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+        const o = v as { text?: unknown; section_name?: unknown };
+        if (typeof o.text === 'string' && o.text) elithSections.push({ key, sectionName: typeof o.section_name === 'string' ? o.section_name : key, text: o.text });
+      }
+    } catch { /* 読めなければ Elith 原文なし (el: の根拠は検証で問題として出る) */ }
+  }
+  // 今回の健診 = 生成時の brief が今回の健診として扱った事実と同じファイル
+  const curIds = new Set([...(doc.brief?.keyFindings ?? []), ...(doc.brief?.goodItems ?? [])].map((i) => i.factId));
+  const curKeys = new Set(doc.facts.filter((f) => curIds.has(f.factId)).map((f) => f.sourceKey));
+  const manifest = [...curKeys].map((k) => ({ sourcePrefix: 'input' as const, relativeKey: k, sha256: '', internalTestDate: null, receivedGeneration: null,
+    selectedRole: 'current_checkup' as const, selectionReason: null, excludedReason: null, warnings: [] }));
+  return {
+    uid: doc.uid, mode: 'normal', selectedGeneration: gen, facts: doc.facts, elithSections, elithHealthAge,
+    references: doc.references, trends: doc.trends, inventory: [], manifest: manifest as EvidenceBundle['manifest'],
+    flags: doc.audit.reviewFlags, synthetic: false,
+  };
+}
+
+const ADVISORY = new Set(['too_thin', 'too_dense']);
+const inChanged = (changed: string[]) => (i: ManuscriptIssue) =>
+  changed.some((p) => i.path === p || i.path.startsWith(p + '[') || i.path.startsWith(p + '.'))
+  || (i.code === 'coverage_missing' && /^trends/.test(i.path));
+
+export interface ChapterReviseResult {
+  manuscript: Manuscript | null;
+  changed: string[];
+  rejectedFixes: MergeResult['rejectedFixes'];
+  unresolved: ManuscriptIssue[];
+  rounds: { kind: string; ok: boolean; issues: number; ms: number; error?: string }[];
+  fixesByProblem: Record<string, number>;
+}
+
+export async function reviseChapters(doc: ReportV2Document, b: EvidenceBundle, llm: LlmTransport, now = () => new Date()): Promise<ChapterReviseResult> {
+  const rounds: ChapterReviseResult['rounds'] = [];
+  const brief = buildReportBrief(b);
+  const input = { ...buildLlmInput(b), chapter_briefs: briefForLlm(brief) };
+  const ids = [...b.facts.map((f) => f.factId), ...b.elithSections.map((e) => 'el:' + e.key)];
+  let prev = doc.manuscript;
+  let extra: ManuscriptIssue[] = [];
+  let last: MergeResult | null = null;
+  let fixesByProblem: Record<string, number> = {};
+  for (let round = 1; round <= 2; round++) {
+    const t0 = Date.now();
+    let raw: Raw;
+    try {
+      const out = await llm.generate(SYSTEM_CHAPTER_REVISE, JSON.stringify({
+        task: 'revise_chapters', input, previous_manuscript: toRaw(prev), valid_evidence_ids: ids,
+        ...(extra.length ? { issues: extra.map(({ path, code, message }) => ({ path, code, message })) } : {}),
+      }), REVISE_SCHEMA);
+      raw = JSON.parse(out.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')) as Raw;
+    } catch (e) {
+      rounds.push({ kind: 'revise_chapters', ok: false, issues: 0, ms: Date.now() - t0, error: String(e instanceof Error ? e.message : e).slice(0, 160) });
+      break;
+    }
+    const meta: TextMeta = { model: llm.model, promptVersion: REVISE_PROMPT_VERSION, generatedAt: now().toISOString(), round };
+    const merged = mergeRevision(round === 1 ? doc.manuscript : last!.manuscript, raw, meta);
+    if (round > 1 && last) merged.changed = [...new Set([...last.changed, ...merged.changed])];
+    if (round === 1) fixesByProblem = {};
+    for (const f of Array.isArray(raw.wording_fixes) ? raw.wording_fixes as { problem?: unknown }[] : []) {
+      const k = String(f.problem ?? 'other'); fixesByProblem[k] = (fixesByProblem[k] ?? 0) + 1;
+    }
+    const all = [...merged.issues, ...validateManuscript(merged.manuscript, b), ...checkCoverage(merged.manuscript, brief)];
+    const blocking = all.filter(inChanged(merged.changed)).filter((i) => !ADVISORY.has(i.code));
+    rounds.push({ kind: 'revise_chapters', ok: blocking.length === 0, issues: blocking.length, ms: Date.now() - t0 });
+    last = merged;
+    if (!blocking.length) return { manuscript: merged.manuscript, changed: merged.changed, rejectedFixes: merged.rejectedFixes, unresolved: [], rounds, fixesByProblem };
+    extra = blocking; prev = merged.manuscript;
+  }
+  if (!last) return { manuscript: null, changed: [], rejectedFixes: [], unresolved: [], rounds, fixesByProblem };
+  const all = [...validateManuscript(last.manuscript, b), ...checkCoverage(last.manuscript, brief)].filter(inChanged(last.changed)).filter((i) => !ADVISORY.has(i.code));
+  return { manuscript: last.manuscript, changed: last.changed, rejectedFixes: last.rejectedFixes, unresolved: all, rounds, fixesByProblem };
+}
+
+type Db = { from: (t: string) => any };
+
+/** worker から 1 件だけ。改訂の対象 = 合成データ以外の ready / needs_review で、まだこの版で改訂していない最新の行。 */
+export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTransport>; sourceFor: (uid: string) => ReportSource }): Promise<Record<string, unknown>> {
+  const { data, error } = await db.from('report_v2_versions')
+    .select('id,diagnostic_user_id,source_key,status,completed_at,cr:document->>contentRevision')
+    .in('status', ['ready', 'needs_review']).not('document', 'is', null)
+    .not('source_key', 'like', 'synthetic:%').order('completed_at', { ascending: false }).limit(50);
+  if (error || !Array.isArray(data)) return { status: 'v2_store_unavailable' };
+  // 受領ごとに最新の 1 行だけ (古い版は改訂しない)。改訂済みの行は元の source_key から除く。
+  const baseOf = (k: string) => k.replace(/^revised:[^:]+:/, '');
+  const receiptOf = (k: string) => baseOf(k).replace(/^reproduce:[^:]+:/, '');
+  const seen = new Set<string>();
+  let target: { id: string; diagnostic_user_id: string; source_key: string; status: string } | null = null;
+  for (const r of data as { id: string; diagnostic_user_id: string; source_key: string; status: string; cr: string | null }[]) {
+    const rk = `${r.diagnostic_user_id}|${receiptOf(r.source_key)}`;
+    if (seen.has(rk)) continue;
+    seen.add(rk);
+    if (r.cr === CONTENT_REVISION) continue;
+    target = r; break;
+  }
+  if (!target) return { status: 'nothing_to_revise' };
+  const newKey = `revised:${CONTENT_REVISION}:${baseOf(target.source_key)}`;
+  const { data: dup, error: dupErr } = await db.from('report_v2_versions').select('id,status,attempt_count,started_at').eq('source_key', newKey).maybeSingle();
+  if (dupErr) return { status: 'v2_store_unavailable' };
+  if (dup && ['ready', 'needs_review'].includes(dup.status)) return { status: 'already_revised' };
+  if (dup?.status === 'processing' && Date.now() - Date.parse(dup.started_at || '1970-01-01') < 20 * 60 * 1000) return { status: 'in_progress' };
+  if (dup && (dup.attempt_count ?? 0) >= 2) return { status: 'gave_up' };
+  const start = new Date().toISOString();
+  const claim = dup
+    ? await db.from('report_v2_versions').update({ status: 'processing', attempt_count: (dup.attempt_count ?? 0) + 1, started_at: start, error: null }).eq('id', dup.id).eq('attempt_count', dup.attempt_count).select('id').maybeSingle()
+    : await db.from('report_v2_versions').insert({ diagnostic_user_id: target.diagnostic_user_id, source_key: newKey, status: 'processing', attempt_count: 1, started_at: start }).select('id').maybeSingle();
+  if (claim.error || !claim.data) return { status: 'lost_claim' };
+  const id = claim.data.id;
+  const t0 = Date.now();
+  try {
+    const one = await db.from('report_v2_versions').select('document,generation,selected_generation').eq('id', target.id).maybeSingle();
+    const doc = one.data?.document as (ReportV2Document & { contentRevision?: string }) | null;
+    if (!doc) throw new Error('base_document_missing');
+    const b = await bundleFromDocument(doc, deps.sourceFor(target.diagnostic_user_id));
+    const llm = await deps.llm();
+    const r = await reviseChapters(doc, b, llm);
+    if (!r.manuscript) throw new Error('revise_failed:' + (r.rounds.at(-1)?.error ?? 'no_response'));
+    const next: ReportV2Document & { contentRevision?: string } = { ...doc, manuscript: r.manuscript, brief: buildReportBrief(b), contentRevision: CONTENT_REVISION, renderVersion: RENDER_VERSION };
+    const html = renderReportV2(next, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
+    const status = r.unresolved.length ? 'needs_review' : target.status;
+    const now = new Date().toISOString();
+    const revision = {
+      from_id: target.id, content_revision: CONTENT_REVISION, model: llm.model, prompt_version: REVISE_PROMPT_VERSION,
+      changed: r.changed, rejected_fixes: r.rejectedFixes, fixes_by_problem: r.fixesByProblem,
+      unresolved: r.unresolved.map(({ path, code }) => ({ path, code })), rounds: r.rounds, ms: Date.now() - t0,
+    };
+    const gen = { ...((one.data?.generation as Record<string, unknown>) ?? {}), chapterRevision: revision };
+    if (r.unresolved.length) (gen as { unresolved?: unknown[] }).unresolved = [...(((gen as { unresolved?: unknown[] }).unresolved) ?? []), ...r.unresolved];
+    const w = await db.from('report_v2_versions').update({ status, selected_generation: one.data?.selected_generation ?? doc.selectedGeneration,
+      html, document: next, generation: gen, completed_at: now, updated_at: now, error: null }).eq('id', id);
+    if (w.error) throw new Error('v2_write_failed');
+    return { status, changed: r.changed.length, fixes: r.fixesByProblem, unresolved: r.unresolved.length, rejected: r.rejectedFixes.length, ms: Date.now() - t0 };
+  } catch (e) {
+    const msg = String(e instanceof Error ? e.message : e).slice(0, 160);
+    await db.from('report_v2_versions').update({ status: 'failed', error: msg, updated_at: new Date().toISOString() }).eq('id', id);
+    return { status: 'failed', error: msg };
+  }
+}
