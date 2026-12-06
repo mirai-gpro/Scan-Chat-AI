@@ -381,6 +381,7 @@ async function main() {
           displayName: 'x', synthetic: true, llm: stubTransport('ok'), visuals: { imageClient: { generate: async () => { throw new Error('429'); } } } });
         const doc = noImg.document!;
         const before = JSON.stringify(doc.manuscript);
+        const pristine = structuredClone(doc);
         ok(Object.keys(doc.visuals?.prompts ?? {}).length >= 11 && noImg.generation.status === 'needs_review', '⑰ 写真の指示文を保存し、欠けた回は完成扱いにしない');
         const db2: Record<string, any>[] = [{ id: 'r1', diagnostic_user_id: SYN_UID, source_key: 'synthetic:x:m', status: 'needs_review', started_at: '2026-12-06T00:00:00Z', document: doc, generation: noImg.generation }];
         const noLlm = { generate: async () => { throw new Error('must not call LLM'); } } as any;
@@ -389,6 +390,11 @@ async function main() {
         ok(fr.status === 'photos_filled' && after.status === 'ready' && Object.keys(after.document.visuals.images).length >= 11, '⑰ 欠けた写真だけを埋めて完成に戻す');
         ok(JSON.stringify(after.document.manuscript) === before && after.html?.includes('data:image'), '⑰ 文章は変えずに HTML を組み直す');
         ok((await fillMissingPhotos(fakeDb(db2), { client: stubImageClient(), llm: noLlm })).status === 'photos_complete', '⑰ 揃った回はもう生成しない');
+        const db3: Record<string, any>[] = [
+          { id: 's1', diagnostic_user_id: SYN_UID, source_key: 'synthetic:y:m', status: 'needs_review', started_at: '2026-12-06T09:00:00Z', document: structuredClone(pristine), generation: noImg.generation },
+          { id: 'u1', diagnostic_user_id: 'u-real', source_key: 'output/user/u-real/date/2026_12_07/', status: 'needs_review', started_at: '2026-12-06T08:00:00Z', document: structuredClone(pristine), generation: noImg.generation }];
+        const r3 = await fillMissingPhotos(fakeDb(db3), { client: stubImageClient(), llm: noLlm });
+        ok(r3.sourceKey === 'output/user/u-real/date/2026_12_07/' && db3[1].status === 'ready' && db3[0].status === 'needs_review', '⑰ 実受領の報告書の写真を合成より先に埋める');
       }
     }
   } finally {

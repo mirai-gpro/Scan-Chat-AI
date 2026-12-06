@@ -6,7 +6,7 @@
  *   quotaId・適用 Tier・鍵の属するプロジェクト番号を記録する (鍵・本文は記録しない)。
  * - probe が通るまで 11 枚の生成も報告書の再生成もしない。失敗後は 60 分空ける
  *   (配備が変わった=鍵や課金設定を変えた可能性があるときだけ待たずに 1 回)。
- * - probe が通ったら、保存済みの合成報告書の欠けた枠だけを作り、HTML を組み直す。
+ * - probe が通ったら、保存済みの報告書 (実受領を先に・次に合成) の欠けた枠だけを作り、HTML を組み直す。
  *
  * 記録先: report_v2_versions の source_key=`image-probe:<時刻>` (合成 uid)。
  *   成功行は status=ready で、生成した 1 枚を html に載せる (確認用・個人情報なし)。
@@ -99,10 +99,18 @@ export function statusAfterPhotos(unresolved: { code: string }[]): 'complete_pen
  * 指示文を保存していない旧い回は、原稿から写真の指示文だけを 1 回書かせる (文章は作り直さない)。
  */
 export async function fillMissingPhotos(db: any, opts: { client?: ImageClient; llm?: Parameters<typeof planImagePrompts>[1] } = {}): Promise<Record<string, unknown>> {
-  const { data: row, error } = await db.from('report_v2_versions').select('id,source_key,status,document,generation')
+  // 実受領 (Elith) の報告書を先に、次に合成の検証報告書。写真が欠けて止まった回だけが対象。
+  const real = await db.from('report_v2_versions').select('id,source_key,status,document,generation')
+    .like('source_key', 'output/user/%').eq('status', 'needs_review').order('started_at', { ascending: false }).limit(10);
+  const syn = await db.from('report_v2_versions').select('id,source_key,status,document,generation')
     .eq('diagnostic_user_id', SYN_UID).like('source_key', 'synthetic:%').in('status', ['ready', 'needs_review'])
-    .order('started_at', { ascending: false }).limit(1).maybeSingle();
-  if (error) return { status: 'v2_store_unavailable' };
+    .order('started_at', { ascending: false }).limit(1);
+  if (real.error || syn.error) return { status: 'v2_store_unavailable' };
+  const hasGap = (r: { document?: ReportV2Document | null }) => {
+    const v = r.document?.visuals;
+    return !!v && ((v.trace.missingPhotos ?? []).some((s) => !v.images?.[s as ImageSlot]) || Object.keys(v.prompts ?? {}).some((s) => !v.images?.[s as ImageSlot]));
+  };
+  const row = [...(real.data ?? []), ...(syn.data ?? [])].find(hasGap) ?? (syn.data ?? [])[0];
   const doc = row?.document as ReportV2Document | null;
   if (!row || !doc?.visuals) return { status: 'no_report' };
   const filled = doc.visuals.images ?? {};
