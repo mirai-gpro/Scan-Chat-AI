@@ -17,6 +17,7 @@ import { loadDashboard, getHealthAge, withHonorific, formatJpDate } from '../lib
 import { AI_PREVENTION_REPORT_LABEL } from '../lib/display-names';
 import { WELLNESS_AGE_LABEL } from '../lib/wellness-age';
 import { resolveViewer, viewerLinkQuery, viewerPathPrefix } from '../lib/viewer';
+import { pickV2ForLatestReceipt } from '../lib/report-v2/pick-version';
 import { viewModeFromRequest } from '../lib/view-mode';
 import { noStore } from '../lib/http-cache';
 import { getServerSupabase } from '../lib/supabase';
@@ -55,23 +56,23 @@ const viewMode = viewModeFromRequest(Astro, viewer);
  */
 const u = viewer.uid;
 /**
- * Production V2 switch: only redirect when the new report has actually generated
- * successfully. Set REPORT_V2_PUBLIC_ENABLED=true to activate after comparison.
- * ?legacy=1 always shows the V1 implementation for immediate rollback/comparison.
+ * **V1 は廃止** (発注者指示 2026-12-06「既存V1報告書は新V2へ置き換える」)。
+ * 最新の受領から作った V2 があれば必ずそちらへ送る (通常の生成・見本再現のどちらでも)。
+ * - 管理者 (代理表示を含む): ready / needs_review。環境変数に依らない。
+ * - 利用者: ready のみ、かつ公開スイッチ `REPORT_V2_PUBLIC_ENABLED=true` のとき
+ *   (実データの結果は管理者のみ、という現行の制約を守る唯一のスイッチ)。
+ * - 送り先は代理表示の prefix 付き。素の `/report-v2` にすると代理表示から抜けて admin 本人の画面になる。
+ * - `?legacy=1` は管理者だけ (比較用)。
  */
-if (u && url.searchParams.get('legacy') !== '1' &&
-    (import.meta.env.REPORT_V2_PUBLIC_ENABLED || process.env.REPORT_V2_PUBLIC_ENABLED) === 'true') {
+if (u && !(viewer.isAdmin && url.searchParams.get('legacy') === '1') &&
+    (viewer.isAdmin || (import.meta.env.REPORT_V2_PUBLIC_ENABLED || process.env.REPORT_V2_PUBLIC_ENABLED) === 'true')) {
   const sb = getServerSupabase();
   if (sb) {
-    const db = sb.schema('diagnosis') as any;
-    const { data: latestReceipt } = await db.from('diagnosis_results')
-      .select('source_key').eq('diagnostic_user_id',u)
-      .neq('status','superseded').order('received_at',{ascending:false}).limit(1).maybeSingle();
-    if (latestReceipt?.source_key) {
-      const { data: v2 } = await db.from('report_v2_versions').select('id')
-        .eq('diagnostic_user_id', u).eq('source_key',latestReceipt.source_key).eq('status','ready')
-        .limit(1).maybeSingle();
-      if (v2) return Astro.redirect('/report-v2' + url.search, 302);
+    const picked = await pickV2ForLatestReceipt(sb.schema('diagnosis') as any, u, viewer.isAdmin ? ['ready', 'needs_review'] : ['ready']);
+    if (picked.version) {
+      const qs = new URLSearchParams(url.search); qs.delete('legacy');
+      const s = qs.toString();
+      return Astro.redirect(`${viewerPathPrefix(viewer)}/report-v2${s ? '?' + s : ''}`, 302);
     }
   }
 }
