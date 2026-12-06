@@ -13,6 +13,12 @@ import { briefForLlm, buildReportBrief } from './brief';
 import { currentLabFacts, outOfRange, sourceKind } from './compose';
 import type { EvidenceBundle } from './types';
 
+/**
+ * V2 本番の採用モデル (2026-12-06 比較で決定・品質優先)。gemini-3.1-flash-lite と同一合成データ・同一コミットで比較し、
+ * 具体性・個別性・情報量と推移方向の正確さで上回った。公式モデルページ上 gemini-3.5-flash は gemini-3.6-flash へ転送される
+ * (実際の応答モデルは呼び出し記録の modelVersion に残る)。設計差分報告 §10.5。
+ */
+export const REPORT_V2_DEFAULT_MODEL = 'gemini-3.5-flash';
 export const PROMPT_VERSION = 'report-v2-manuscript/3.0';
 /** 入力の上限 (文字数)。超えたら切り詰めずに失敗させる。 */
 export const MAX_INPUT_CHARS = 600_000;
@@ -145,6 +151,8 @@ export interface LlmCallRecord {
   promptTokens: number | null;
   outputTokens: number | null;
   thoughtsTokens: number | null;
+  /** 実際に応答したモデル (Gemini 応答の modelVersion)。指定モデルと違えば転送されている。 */
+  modelVersion?: string | null;
   totalTokens: number | null;
   finishReason: string | null;
   error?: string;
@@ -195,7 +203,8 @@ export async function geminiTransport(apiKey: string, model: string, onCall?: (r
         onCall?.({ task, ms: Date.now() - t0, ok: true,
           promptTokens: u.promptTokenCount ?? null, outputTokens: u.candidatesTokenCount ?? null,
           thoughtsTokens: u.thoughtsTokenCount ?? null, totalTokens: u.totalTokenCount ?? null,
-          finishReason: (res.candidates?.[0] as { finishReason?: string } | undefined)?.finishReason ?? null });
+          finishReason: (res.candidates?.[0] as { finishReason?: string } | undefined)?.finishReason ?? null,
+          modelVersion: (res as { modelVersion?: string }).modelVersion ?? null });
         return extractText(res);
       } catch (e) {
         onCall?.({ task, ms: Date.now() - t0, ok: false, promptTokens: null, outputTokens: null, thoughtsTokens: null, totalTokens: null, finishReason: null, error: (() => {

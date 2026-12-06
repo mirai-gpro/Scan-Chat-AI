@@ -5,7 +5,7 @@
 import { S3Source } from './s3-source';
 import { runReportV2 } from './pipeline';
 import { geminiImageClient, imageModels } from './visuals';
-import { geminiTransport, type LlmCallRecord } from './llm';
+import { geminiTransport, REPORT_V2_DEFAULT_MODEL, type LlmCallRecord } from './llm';
 
 export interface V2LiveResult {
   status: 'complete_pending_approval' | 'needs_review' | 'generation_failed';
@@ -19,7 +19,7 @@ export interface V2LiveResult {
 export async function runLiveReportV2(uid: string, displayName: string): Promise<V2LiveResult> {
   const apiKey = import.meta.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error('GEMINI_API_KEY is not configured');
-  const model = import.meta.env.REPORT_V2_MODEL || 'gemini-3.1-flash-lite';
+  const model = import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL;
   const calls: LlmCallRecord[] = [];
   const llm = await geminiTransport(apiKey, model, c => calls.push(c));
   const result = await runReportV2(new S3Source(uid), {

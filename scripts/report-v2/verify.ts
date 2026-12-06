@@ -13,7 +13,7 @@ import { DirSource } from '../../src/lib/report-v2/dir-source';
 import { buildInventory } from '../../src/lib/report-v2/inventory';
 import { selectData } from '../../src/lib/report-v2/selection';
 import { buildEvidenceBundle, parseReferences } from '../../src/lib/report-v2/evidence';
-import { checkCoverage, checkDensity, checkText, indexEvidence } from '../../src/lib/report-v2/validate';
+import { checkCoverage, checkDensity, checkText, checkTrendDirection, indexEvidence } from '../../src/lib/report-v2/validate';
 import { buildReportBrief } from '../../src/lib/report-v2/brief';
 import { geminiImageClient } from '../../src/lib/report-v2/visuals';
 import { buildLlmInput, PROMPT_VERSION } from '../../src/lib/report-v2/llm';
@@ -282,6 +282,15 @@ async function main() {
       const tiles = (rc.html ?? '').split('class="tile ').length - 1;
       ok(tiles >= 4 && (rc.html ?? '').includes(L.keyCheckupValues), '⑯ タイル・推移ページの範囲外一覧はプログラムの選定から組む');
       ok((rc.html ?? '').includes(L.subFindings) && (rc.html ?? '').includes('class="refs"'), '⑯ 見本どおりの説明行と印刷される参考資料ページ');
+      // 推移の向きの照合 (実例: 健診の eGFR は上昇しているのに「低下傾向」)
+      const tm = JSON.parse(JSON.stringify(rc.document!.manuscript));
+      tm.summary.improvements[0] = { ...tm.summary.improvements[0], text: 'eGFRが低下傾向にあるため、腎機能の推移を確認しましょう。' };
+      tm.alcoholSmoking.commentary = { ...tm.alcoholSmoking.commentary, text: '毎日の飲酒は尿酸値の上昇が懸念されます。' };
+      const td = checkTrendDirection(tm, bb);
+      ok(td.some((i) => i.path === 'summary.improvements[0]' && i.code === 'trend_direction_mismatch'), '⑯ 推移と逆の向き (eGFR は上昇なのに低下傾向) を検出');
+      ok(!td.some((i) => i.path === 'alcoholSmoking.commentary'), '⑯ 推移でない一般論 (上昇が懸念される) は指摘しない');
+      tm.summary.improvements[0] = { ...tm.summary.improvements[0], text: '血液検査の尿酸は下がってきています。' };
+      ok(!checkTrendDirection(tm, bb).some((i) => i.path === 'summary.improvements[0]'), '⑯ 推移と同じ向きは指摘しない');
       // 画像: 無料枠 (FreeTier) の 429 なら総当たりせず即停止
       const realFetch = globalThis.fetch; let n = 0;
       globalThis.fetch = (async () => { n++; return new Response(JSON.stringify({ error: { status: 'RESOURCE_EXHAUSTED', message: 'quota', details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '0' }] }] } }), { status: 429 }); }) as typeof fetch;

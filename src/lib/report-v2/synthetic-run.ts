@@ -6,7 +6,7 @@
  */
 import { runReportV2 } from './pipeline';
 import { geminiImageClient, imageModels, listImageModels } from './visuals';
-import { geminiTransport, inputCoverage, type LlmCallRecord } from './llm';
+import { geminiTransport, inputCoverage, REPORT_V2_DEFAULT_MODEL, type LlmCallRecord } from './llm';
 import { buildSyntheticFiles, MemorySource, SYN_UID } from './synthetic-fixture';
 
 const PINS = {
@@ -18,7 +18,8 @@ const PINS = {
  * 比較するモデル (発注者指示 2026-12-06: 同じ合成 JSON・同じ条件で比べて本番モデルを決める)。
  * 1 回の worker 起動で 1 モデルだけ進める (関数の実行時間を分ける)。
  */
-export const COMPARE_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash'] as const;
+// 比較は 2026-12-06 に完了 (§10.5)。以後のコミットでは採用モデルだけを検証生成する。
+export const COMPARE_MODELS = [REPORT_V2_DEFAULT_MODEL] as const;
 
 export async function runSyntheticOnce(db: any): Promise<Record<string, unknown>> {
   const apiKey = import.meta.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY;

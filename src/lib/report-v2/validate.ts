@@ -171,7 +171,39 @@ export function validateManuscript(m: Manuscript, b: EvidenceBundle): Manuscript
   });
   const missed = attention.filter((f) => !covered.has(f.factId));
   if (missed.length) out.push(p('findings', 'finding_not_covered', `基準範囲外の検査値が「気になる数値」に入っていません: ${missed.map((f) => `${f.name}(${f.factId})`).join('、')}`));
+  out.push(...checkTrendDirection(m, b));
   out.push(...checkDensity(m));
+  return out;
+}
+
+/**
+ * 推移の向きの照合 (正確性)。文が項目名と「上昇・低下・改善・悪化」等の向きを述べたとき、
+ * その項目の推移系列 (`b.trends`) が**すべて逆向き**なら指摘する。系列が無い・向きが混在する場合は何も言わない。
+ * 実例 (2026-12-06 本番): 健診の eGFR は 56.5 → 59.5 と上昇しているのに「eGFR が低下傾向」と書いた。
+ */
+// 推移を述べる言い方だけ (「上昇が懸念される」のような一般論は対象外)
+const UP = /(上昇|増加)(傾向|して|が続|しつつ)|上がって(い|き)|高くなって(い|き)/;
+const DOWN = /(低下|減少|下降)(傾向|して|が続|しつつ)|下がって(い|き)|低くなって(い|き)/;
+export function checkTrendDirection(m: Manuscript, b: EvidenceBundle): ManuscriptIssue[] {
+  const out: ManuscriptIssue[] = [];
+  const dir = (pts: { value: number }[]) => Math.sign(pts[pts.length - 1].value - pts[0].value);
+  for (const { path, t } of walkTexts(m)) {
+    for (const sentence of t.text.split(/[。！？]/)) {
+      const up = UP.test(sentence), down = DOWN.test(sentence);
+      if (up === down) continue;
+      for (const name of new Set(b.trends.map((s) => s.name))) {
+        if (!sentence.includes(name)) continue;
+        // 同じ文に別の項目名が複数あるときは、向きの語が直後にある項目だけを見る
+        const after = sentence.slice(sentence.indexOf(name) + name.length, sentence.indexOf(name) + name.length + 24);
+        if (!(up ? UP : DOWN).test(after)) continue;
+        const ds = b.trends.filter((s) => s.name === name).map((s) => dir(s.points));
+        const want = up ? 1 : -1;
+        if (ds.length && ds.every((d) => d === -want)) {
+          out.push(p(path, 'trend_direction_mismatch', `「${name}」の推移は${want > 0 ? '下がって' : '上がって'}いますが、文は${want > 0 ? '上がって' : '下がって'}いると述べています。推移の向きを事実に合わせてください`));
+        }
+      }
+    }
+  }
   return out;
 }
 
