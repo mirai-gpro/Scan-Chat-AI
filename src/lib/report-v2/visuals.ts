@@ -20,6 +20,7 @@
 import type { LlmTransport } from './llm';
 import type { Fact, ReportV2Document } from './types';
 import { sourceKind } from './compose';
+import { prioritizeBrief, rankTrends } from './brief';
 
 export const VISUAL_PROMPT_VERSION = 'report-v2-visuals/1.0';
 
@@ -139,6 +140,26 @@ const cand = (f: Fact, secondary: number | null = null): Cand | null => {
     ref_low: f.refLow ?? null, ref_high: f.refHigh ?? null, secondary, ...(f.attrs ? { attrs: f.attrs } : {}) };
 };
 
+/**
+ * 推移として描ける系列の並び (2 点以上)。血液検査を先に、その中は重要所見と同じ項目・同じ系統を先に (`rankTrends`)。
+ * 系列の中身は触らない。
+ */
+export function orderedTrendSeries(doc: ReportV2Document) {
+  const ok = doc.trends.filter((t) => t.points.length >= 2);
+  const br = doc.brief ? prioritizeBrief(doc.brief) : null;
+  const blood = ok.filter((t) => t.kind === 'BloodTestData'), rest = ok.filter((t) => t.kind !== 'BloodTestData');
+  return br ? [...rankTrends(br, blood), ...rankTrends(br, rest)] : [...blood, ...rest];
+}
+
+/** 推移 1 系列の既定のグラフ (事実だけで組む・題と説明は空)。LLM の設計が無い系列に使う。 */
+export function programTrendChart(doc: ReportV2Document, series: string, kind: string): ChartSpec | null {
+  const F = new Map(doc.facts.map((f) => [f.factId, f]));
+  const t = doc.trends.find((x) => x.name === series && x.kind === kind && x.points.length >= 2);
+  if (!t) return null;
+  const cs = t.points.map((p) => { const f = F.get(p.factId); return f ? cand(f) : null; }).filter((c): c is Cand => !!c);
+  return cs.length >= 2 ? programChart('trend', cs, []) : null;
+}
+
 /** グラフに載せてよい事実 (slot ごと)。ここに無い fact_id はグラフに載らない。 */
 export function chartCandidates(doc: ReportV2Document) {
   const F = new Map(doc.facts.map((f) => [f.factId, f]));
@@ -146,8 +167,7 @@ export function chartCandidates(doc: ReportV2Document) {
   const ai = doc.aiPredictions.map((p) => { const f = F.get(p.tenYearFactId); return f ? cand(f, num(p.fiveYearFactId ? F.get(p.fiveYearFactId)?.value : f.attrs?.five_year)) : null; })
     .filter((c): c is Cand => !!c);
   const genetic = pick(doc.geneticRisks.map((g) => g.ratioFactId)).map((f) => cand(f)).filter((c): c is Cand => !!c);
-  const trend = doc.trends.filter((t) => t.points.length >= 2)
-    .sort((a, b) => Number(b.kind === 'BloodTestData') - Number(a.kind === 'BloodTestData')).slice(0, 4).map((t) => ({
+  const trend = orderedTrendSeries(doc).slice(0, 4).map((t) => ({
     series: t.name, unit: t.unit,
     points: t.points.map((p) => { const f = F.get(p.factId); return f ? cand(f) : null; }).filter((c): c is Cand => !!c),
   }));

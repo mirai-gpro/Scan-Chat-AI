@@ -55,6 +55,7 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
 
   const m = {
     actions,
+    actionsIntro: T('続けたい習慣はそのままに、確かめたい検査値は記録と相談で見える形にしましょう。', [id(cur)]),
     summary: {
       lead: T(`${jp(ck)}の健診結果と生活習慣の回答から、続けたい点と確かめたい点をまとめました。`, [id(cur)]),
       strengths: good.slice(0, 3).map((f) => T(`${f.item}は${val(f)}で、検査票の基準範囲内です。`, [f.fact_id])),

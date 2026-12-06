@@ -13,6 +13,8 @@ import { runSyntheticOnce } from '../../../lib/report-v2/synthetic-run';
 import { rerenderStored } from '../../../lib/report-v2/rerender';
 import { runReproduceOnce } from '../../../lib/report-v2/reproduce-run';
 import { preflightGate } from '../../../lib/report-v2/gemini-preflight';
+import { reviseStoredOnce } from '../../../lib/report-v2/chapter-revise';
+import { geminiTransport } from '../../../lib/report-v2/llm';
 import { REPORT_V2_DEFAULT_MODEL } from '../../../lib/report-v2/llm';
 import { buildSyntheticFiles, MemorySource } from '../../../lib/report-v2/synthetic-fixture';
 
@@ -132,6 +134,18 @@ export const GET: APIRoute = async ({request}) => {
     ? await runReproduceOnce(db).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
     : { status: 'blocked_by_gemini_preflight', preflight_status: gate.result?.status ?? null };
   if (['ready', 'needs_review', 'failed'].includes(String(reproduce.status))) return json({ ok: true, status: 'reproduce_ran', reproduce });
+  // 保存済みの報告書を「必要な章だけ」改訂する (発注者指示 2026-12-06 P1)。原稿全体・写真は作り直さない。1 起動 1 件。
+  const revised = gate.ok
+    ? await reviseStoredOnce(db, {
+        llm: async () => {
+          const apiKey = import.meta.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+          if (!apiKey) throw new Error('GEMINI_API_KEY is not configured');
+          return geminiTransport(apiKey, import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL);
+        },
+        sourceFor: (uid) => new S3Source(uid),
+      }).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
+    : { status: 'blocked_by_gemini_preflight' };
+  if (['ready', 'needs_review', 'failed'].includes(String(revised.status))) return json({ ok: true, status: 'revise_ran', revised });
   const rerendered = await rerenderStored(db, { limit: 3, sourceFor: async (r) =>
     r.source_key.startsWith('synthetic:') ? new MemorySource(buildSyntheticFiles())
       : r.source_key.startsWith('output/user/') || r.source_key.startsWith('reproduce:') ? new S3Source(r.diagnostic_user_id) : null }).catch((e) => [{ status: 'failed', error: String(e).slice(0, 120) }]);

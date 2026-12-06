@@ -141,6 +141,8 @@ export interface EvidenceBundle {
 /** LLM 原稿 (第 1 段の出力・再編集後)。**表示する文章はすべてここから来る。** */
 export interface Manuscript {
   actions: { theme: 'diet' | 'exercise' | 'sleep' | 'alcohol' | 'checkup'; title: EvidenceText; description: EvidenceText; tracking: EvidenceText }[];
+  /** 表紙「今月から始める 5 つの行動」の下の短い導入 (見本 p1・2026-12-07 追加。古い原稿には無い)。 */
+  actionsIntro?: EvidenceText;
   summary: { lead: EvidenceText; strengths: EvidenceText[]; improvements: EvidenceText[]; priority: EvidenceText };
   diet: {
     lead: EvidenceText; focus: EvidenceText[]; good: EvidenceText[];

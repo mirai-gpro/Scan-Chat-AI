@@ -30,7 +30,7 @@ export const GET: APIRoute = async (ctx) => {
   let data: { html: string | null } | null = null, error = false;
   if (reproduce) {
     const r = await db.from('report_v2_versions').select('html,status,source_key').eq('diagnostic_user_id',v.uid)
-      .like('source_key','reproduce:%').in('status',statuses).order('completed_at',{ascending:false}).limit(1).maybeSingle();
+      .or('source_key.like.reproduce:*,source_key.like.revised:*:reproduce:*').in('status',statuses).order('completed_at',{ascending:false}).limit(1).maybeSingle();
     data = r.data; error = !!r.error;
   } else if (demo) {
     // デモ表示: 実在の人のデータは出さず、合成データから作った V2 の最新版を見せる。

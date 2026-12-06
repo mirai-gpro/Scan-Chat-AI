@@ -34,6 +34,9 @@ import { referencesFromSource, rerenderStored } from '../../src/lib/report-v2/re
 import { RENDER_VERSION } from '../../src/lib/report-v2/render';
 import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
+import { prioritizeBrief, rankTrends } from '../../src/lib/report-v2/brief';
+import { bundleFromDocument, mergeRevision, reviseChapters, CONTENT_REVISION, REVISE_PROMPT_VERSION } from '../../src/lib/report-v2/chapter-revise';
+import { toRaw } from '../../src/lib/report-v2/manuscript';
 
 let pass = 0; const fails: string[] = [];
 const ok = (cond: unknown, name: string) => { if (cond) pass++; else fails.push(name); };
@@ -156,6 +159,70 @@ async function main() {
     ok(rOk.generation.status === 'complete_pending_approval' && rOk.html, '⑨ 成功: 検証・監査とも問題なし → 承認待ち');
     ok(lOk.calls.join() === 'generate,audit', '⑨ 成功: 第 1 段 生成 → 第 2 段 監査');
     const texts = walkTexts(rOk.document!.manuscript);
+    // ㉑ P0/P1 (2026-12-07): 表紙・敬称・印刷ヘッダー・重要所見の順位・推移の系列・章だけの改訂
+    {
+      const html = rOk.html!;
+      ok(/@page :first \{ margin: 0; \}/.test(html), '㉑ 表紙だけページ余白 0 (ブラウザ印刷の日付・題名ヘッダーを出さない)');
+      ok(/class="cover-foot"/.test(html) && /data-cover-pageno/.test(html), '㉑ 表紙のフッター (Welltect・ページ番号) は紙面の中に置く');
+      ok(/@bottom-left \{ content:/.test(html) && /counter\(pages/.test(html), '㉑ 2 ページ目以降は従来のフッター (Welltect・NN / NN)');
+      for (const nm of ['Tect', 'Tect様', 'Tect様様', 'Tect 様']) {
+        const d2 = structuredClone(rOk.document!); d2.patientDisplay.name = nm;
+        const h2 = renderReportV2(d2, {});
+        ok(h2.includes('>Tect様<') && !/様様/.test(h2), `㉑ 宛名「${nm}」→「Tect様」(保存値は変えない)`);
+        ok(d2.patientDisplay.name === nm, '㉑ 宛名の保存値は変えない');
+      }
+      ok(html.includes('class="acts-intro"'), '㉑ 表紙に 5 つの行動の導入 (LLM の文) を置く');
+      const d3 = structuredClone(rOk.document!); delete (d3.manuscript as { actionsIntro?: unknown }).actionsIntro;
+      ok(!renderReportV2(d3, {}).includes('class="acts-intro"'), '㉑ 導入が無い古い原稿では欄ごと出さない (固定文で埋めない)');
+      const d4 = structuredClone(rOk.document!); d4.manuscript.diet.fourWeek[0] = { ...d4.manuscript.diet.fourWeek[0], text: `${L.weekN}1${L.weekS}：野菜から食べる。` };
+      const h4 = renderReportV2(d4, {});
+      ok(!h4.includes(`${L.weekN}1${L.weekS}</b><p>${L.weekN}1${L.weekS}`) && h4.includes(`${L.weekN}1${L.weekS}：野菜から食べる。`), '㉑ 4 週間: 文が「第1週」で始まるときは見出しを重ねない (文は無改変)');
+      // 優先度: 視力のような系統外の項目が外れ幅で勝っても、腎機能・尿酸・血糖より後ろ (補足)
+      const br0 = buildReportBrief(b);
+      const fake = (name: string, dev: number) => ({ factId: `x:${name}`, name, value: 1, unit: null, reference: '', status: 'high' as const, deviation: dev, date: br0.checkupDate, source: 'HealthCheckupData' });
+      const brX = prioritizeBrief({ ...br0, keyFindings: [fake('視力（右）', 9), fake('尿酸', 0.1), fake('eGFR', 0.05), fake('HbA1c', 0.02)],
+        findingGroups: [{ system: 'other', outOfRange: [fake('視力（右）', 9)], related: [], otherSource: [] }, { system: 'uric_acid', outOfRange: [fake('尿酸', 0.1)], related: [], otherSource: [] }] });
+      ok(brX.keyFindings[brX.keyFindings.length - 1].name === '視力（右）' && brX.keyFindings[brX.keyFindings.length - 1].supplementary === true, '㉑ 系統外の項目 (視力) は外れ幅が大きくても補足・最後');
+      ok(brX.findingGroups[0].system === 'uric_acid' && brX.findingGroups.at(-1)!.system === 'other', '㉑ 所見グループも系統のある方が先');
+      ok(JSON.stringify(prioritizeBrief(brX).keyFindings.map((i) => i.name)) === JSON.stringify(brX.keyFindings.map((i) => i.name)), '㉑ 優先度付けは冪等 (保存済みの brief に何度掛けても同じ)');
+      const tr = rankTrends(brX, [{ name: '総タンパク' }, { name: 'アルブミン' }, { name: 'HbA1c' }, { name: '尿酸' }]);
+      ok(tr[0].name === '尿酸' && tr[1].name === 'HbA1c', '㉑ 推移の系列は重要所見と同じ項目を先に (尿酸・HbA1c)');
+      const brF = buildReportBrief(b);
+      ok(brF.keyFindings.every((i, k, a) => k === 0 || (a[k - 1].priority ?? 0) >= (i.priority ?? 0)), '㉑ 生成時の brief も優先度順');
+      // 章だけの改訂: LLM の返した文だけが差し替わり、他の文は 1 文字も変わらない
+      const prev = rOk.document!.manuscript;
+      const rawPrev = toRaw(prev) as Record<string, any>;
+      const fixPath = 'summary.lead';
+      const chapters = { actionsIntro: { text: '続けたい習慣は続け、確かめたい値は記録しましょう。', evidence_ids: prev.actions[0].title.evidenceIds },
+        diet: { fourWeek: rawPrev.diet.fourWeek }, exercise: { activities: rawPrev.exercise.activities }, trends: rawPrev.trends };
+      const meta = { model: 'stub:rev', promptVersion: REVISE_PROMPT_VERSION, generatedAt: '2026-12-07T00:00:00.000Z', round: 1 };
+      const mr = mergeRevision(prev, { chapters, wording_fixes: [
+        { path: fixPath, problem: 'honorific', text: prev.summary.lead.text + 'X', evidence_ids: prev.summary.lead.evidenceIds },
+        { path: 'nope.path', problem: 'homophone', text: 'Y', evidence_ids: [] },
+        { path: 'diet.fourWeek[0]', problem: 'homophone', text: 'Z', evidence_ids: [] }] }, meta);
+      ok(mr.manuscript.summary.lead.text === prev.summary.lead.text + 'X' && mr.manuscript.summary.lead.model === 'stub:rev', '㉑ 改訂: 表記の直しは LLM の文をそのまま差し込み、生成履歴を付け直す');
+      ok(mr.rejectedFixes.length === 2 && mr.rejectedFixes.some((r) => r.reason === 'unknown_path') && mr.rejectedFixes.some((r) => r.reason === 'inside_rewritten_chapter'), '㉑ 改訂: 存在しない位置・書き直し対象の章への直しは採らない');
+      const untouched = walkTexts(prev).filter(({ path }) => path !== fixPath && !/^(diet\.fourWeek|exercise\.activities|trends|actionsIntro)/.test(path));
+      const after = new Map(walkTexts(mr.manuscript).map(({ path, t }) => [path, t]));
+      ok(untouched.every(({ path, t }) => after.get(path) === t || after.get(path)?.text === t.text && after.get(path)?.model === t.model), `㉑ 改訂: 対象外の文 (${untouched.length}) は 1 文字も変わらない`);
+      ok(prev.summary.lead.text === rOk.document!.manuscript.summary.lead.text && !('actionsIntro' in prev && prev.actionsIntro?.text === chapters.actionsIntro.text), '㉑ 改訂: 元の原稿 (保存済みの行) は書き換えない');
+      // reviseChapters の通し (スタブ LLM)
+      const transport = { model: 'stub:rev', calls: 0, async generate(_s: string, user: string) { this.calls++; const j = JSON.parse(user); ok(j.task === 'revise_chapters' && j.previous_manuscript && j.input.chapter_briefs, '㉑ 改訂の入力に前回原稿と章ごとの重要情報'); return JSON.stringify({ chapters, wording_fixes: [] }); } };
+      const docR = structuredClone(rOk.document!);
+      const bR = await bundleFromDocument(docR, src);
+      ok(bR.elithSections.length === b.elithSections.length && bR.facts.length === b.facts.length, '㉑ 改訂の検証用の束: 事実と Elith 原文を保存済み文書と受領本文から組み直す');
+      const rr = await reviseChapters(docR, bR, transport);
+      ok(!!rr.manuscript && rr.unresolved.length === 0 && transport.calls === 1, `㉑ 改訂: 問題が無ければ 1 回で終わる (未解決 ${rr.unresolved.map((u) => u.code).join(',')})`);
+      ok(/programTrendChart\(doc, t\.name, t\.kind\)/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/render.ts'), 'utf8'))
+        && /x\.name === series && x\.kind === kind/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/visuals.ts'), 'utf8')), '㉑ 推移の既定グラフは同じ検査種別の系列だけ (健診と血液検査の同名項目を混ぜない)');
+      ok(typeof CONTENT_REVISION === 'string' && CONTENT_REVISION.length > 0, '㉑ 改訂の版がある');
+      const wk2 = readFileSync(join(process.cwd(), 'src/pages/api/cron/report-v2-worker.ts'), 'utf8');
+      ok(/gate\.ok\s*\n?\s*\?\s*await reviseStoredOnce/.test(wk2), '㉑ 章の改訂は Gemini の事前確認が 200 のときだけ走る');
+      const pv = readFileSync(join(process.cwd(), 'src/lib/report-v2/pick-version.ts'), 'utf8');
+      ok(/revised:%:\$\{key\}/.test(pv), '㉑ 表示は改訂した版も同じ受領の版として選ぶ');
+      const cr = readFileSync(join(process.cwd(), 'src/lib/report-v2/chapter-revise.ts'), 'utf8');
+      ok(/insert\(\{ diagnostic_user_id: target\.diagnostic_user_id, source_key: newKey/.test(cr) && !/\.update\([^)]*\)\.eq\('id', target\.id\)/.test(cr), '㉑ 改訂は新しい行に保存し、元の行は書き換えない');
+    }
     {
       const m = structuredClone(rOk.document!.manuscript);
       ok(!checkDensity(m).some((i) => i.code === 'too_dense'), '⑨ 1か月プランの見出しが短ければ too_dense なし');
