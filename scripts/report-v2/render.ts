@@ -20,7 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { DirSource } from '../../src/lib/report-v2/dir-source';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
-import { geminiTransport, type LlmTransport } from '../../src/lib/report-v2/llm';
+import { geminiTransport, type LlmTransport, type LlmCallRecord } from '../../src/lib/report-v2/llm';
 import { stubTransport, type StubMode } from './stub-llm';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 
@@ -47,12 +47,13 @@ async function main() {
   const photo = (n: string) => (photosDir && existsSync(join(photosDir, n)) ? `data:image/jpeg;base64,${readFileSync(join(photosDir, n)).toString('base64')}` : undefined);
 
   let llm: LlmTransport | null = null;
+  const calls: LlmCallRecord[] = []; // 計測のみ (呼び出しごとのトークン数・時間。本文は持たない)
   const si = args.indexOf('--stub-llm');
   if (si >= 0) llm = stubTransport((args[si + 1] && !args[si + 1].startsWith('--') ? args[si + 1] : 'ok') as StubMode);
   else if (get('gemini-model')) {
     const key = process.env.GEMINI_API_KEY;
     if (!key) throw new Error('GEMINI_API_KEY がありません (キーは Vercel のサーバ側でだけ持つ方針)');
-    llm = await geminiTransport(key, get('gemini-model')!);
+    llm = await geminiTransport(key, get('gemini-model')!, (c) => calls.push(c));
   }
 
   const t0 = Date.now();
@@ -63,7 +64,9 @@ async function main() {
       photos: { diet: photo('diet.jpg'), exercise: photo('exercise.jpg'), sleep: photo('sleep.jpg'), alcohol: photo('alcohol.jpg'), checkup: photo('checkup.jpg'), food: photo('food.jpg') } },
   });
   mkdirSync(outAbs, { recursive: true, mode: 0o700 });
-  writeFileSync(join(outAbs, 'generation.json'), JSON.stringify(r.generation, null, 2), { mode: 0o600 });
+  const sum = (k: 'promptTokens' | 'outputTokens' | 'thoughtsTokens' | 'totalTokens') => calls.reduce((a, c) => a + (c[k] ?? 0), 0);
+  const usage = { calls, tokens: { prompt: sum('promptTokens'), output: sum('outputTokens'), thoughts: sum('thoughtsTokens'), total: sum('totalTokens') } };
+  writeFileSync(join(outAbs, 'generation.json'), JSON.stringify({ ...r.generation, usage, timings: { ...r.timings, total_ms: Date.now() - t0 } }, null, 2), { mode: 0o600 });
   if (!r.html || !r.document) {
     console.error(JSON.stringify({ status: r.generation.status, error: r.generation.error ?? null }, null, 2));
     console.error('紙面は作りませんでした (固定文で代わりに組むことはしません)。');
@@ -91,7 +94,7 @@ async function main() {
     facts: r.bundle.facts.length, trends: r.bundle.trends.length, references: r.bundle.references.length,
     flags: r.document.audit.reviewFlags.map((f) => f.code),
     generation: { status: r.generation.status, model: r.generation.model, promptVersion: r.generation.promptVersion,
-      rounds: r.generation.rounds.map((x) => `${x.kind}:${x.ok ? 'ok' : x.error ?? x.issues.length}`), unresolved: r.generation.unresolved.length }, pdfPages: pages, timings: { ...r.timings, pdf_ms: pdfMs, total_ms: Date.now() - t0 },
+      rounds: r.generation.rounds.map((x) => `${x.kind}:${x.ok ? 'ok' : x.error ?? x.issues.length}`), unresolved: r.generation.unresolved.length }, usage, pdfPages: pages, timings: { ...r.timings, pdf_ms: pdfMs, total_ms: Date.now() - t0 },
   };
   writeFileSync(join(outAbs, 'summary.json'), JSON.stringify(summary, null, 2), { mode: 0o600 });
   console.log(JSON.stringify(summary, null, 2));
