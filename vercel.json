@@ -10,11 +10,15 @@
     },
     {
       "path": "/api/cron/elith-intake",
-      "schedule": "0 0 * * *"
+      "schedule": "*/2 * * * *"
     },
     {
       "path": "/api/cron/elith-deliver",
       "schedule": "0 14 * * *"
+    },
+    {
+      "path": "/api/cron/report-v2-worker",
+      "schedule": "1-59/2 * * * *"
     }
   ]
 }
