@@ -16,9 +16,14 @@ export const GET: APIRoute = async (ctx) => {
   if (!sb) return new Response('Report service unavailable',{status:503,headers:{'cache-control':'no-store'}});
   const db = sb.schema('diagnosis') as any;
   const statuses = v.isAdmin ? ['ready','needs_review'] : ['ready'];
+  const {data: latestReceipt, error: receiptErr} = await db.from('diagnosis_results')
+    .select('source_key').eq('diagnostic_user_id',v.uid)
+    .neq('status','superseded').order('received_at',{ascending:false}).limit(1).maybeSingle();
+  if (receiptErr || !latestReceipt?.source_key) return new Response('No current Elith report',{status:404,headers:{'cache-control':'no-store'}});
   const {data,error} = await db.from('report_v2_versions')
     .select('html,status,source_key').eq('diagnostic_user_id',v.uid)
-    .in('status',statuses).order('completed_at',{ascending:false}).limit(1).maybeSingle();
+    .eq('source_key',latestReceipt.source_key)
+    .in('status',statuses).limit(1).maybeSingle();
   if (error) return new Response('Report lookup failed',{status:503,headers:{'cache-control':'no-store'}});
   if (!data?.html) return new Response('Report not generated yet',{status:404,headers:{'cache-control':'no-store'}});
   const html = String(data.html).replace('</body>', '<script src="/report-v2-print.js" defer></script></body>');
