@@ -19,6 +19,7 @@
  */
 import type { LlmTransport } from './llm';
 import type { Fact, ReportV2Document } from './types';
+import { sourceKind } from './compose';
 
 export const VISUAL_PROMPT_VERSION = 'report-v2-visuals/1.0';
 
@@ -38,6 +39,8 @@ const CHART_TYPES: Record<ChartSlot, ChartType[]> = {
 };
 
 export interface ChartItem { factId: string; label: string; value: number; date: string | null; unit: string;
+  /** 出どころの検査種別 (format_id)。グラフの下に日付と並べて出す。 */
+  source?: string;
   refLow: number | null; refHigh: number | null; secondary: number | null;
   /** 補足 (AI 予測の相対リスク比・遺伝子のカテゴリと発症率)。事実の attrs をそのまま写す。 */
   attrs?: Record<string, string | number | null> }
@@ -120,7 +123,7 @@ const PLAN_SCHEMA = {
   required: ['images', 'charts'],
 };
 
-type Cand = { fact_id: string; label: string; value: number; unit: string; date: string | null; ref_low: number | null; ref_high: number | null; secondary: number | null; attrs?: Record<string, string | number | null> };
+type Cand = { fact_id: string; label: string; value: number; unit: string; date: string | null; source?: string; ref_low: number | null; ref_high: number | null; secondary: number | null; attrs?: Record<string, string | number | null> };
 
 const num = (v: unknown): number | null => {
   const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(/[^\d.\-]/g, '')) : NaN;
@@ -128,7 +131,7 @@ const num = (v: unknown): number | null => {
 };
 const cand = (f: Fact, secondary: number | null = null): Cand | null => {
   const v = num(f.value);
-  return v == null ? null : { fact_id: f.factId, label: f.name, value: v, unit: f.unit ?? '', date: f.testDate,
+  return v == null ? null : { fact_id: f.factId, label: f.name, value: v, unit: f.unit ?? '', date: f.testDate, source: sourceKind(f),
     ref_low: f.refLow ?? null, ref_high: f.refHigh ?? null, secondary, ...(f.attrs ? { attrs: f.attrs } : {}) };
 };
 
@@ -146,7 +149,7 @@ export function chartCandidates(doc: ReportV2Document) {
   }));
   const latest = doc.patientDisplay.checkupDate;
   const health_index = doc.facts.filter((f) => f.domain === 'lab' && num(f.value) != null && (f.refLow != null || f.refHigh != null)
-    && (!latest || f.testDate === latest)).map((f) => cand(f)).filter((c): c is Cand => !!c);
+    && (!latest || f.testDate === latest) && sourceKind(f) === 'HealthCheckupData').map((f) => cand(f)).filter((c): c is Cand => !!c);
   return { ai, genetic, trend, health_index };
 }
 
@@ -158,7 +161,7 @@ function programChart(slot: ChartSlot, cs: Cand[], issues: string[]): ChartSpec 
     : slot === 'health_index' ? [...cs].sort((a, b) => Number(isOut(b)) - Number(isOut(a))).slice(0, 6) : [...cs].sort((a, b) => b.value - a.value).slice(0, 5);
   return { slot, type: CHART_TYPES[slot][0], title: '', caption: '', items: sorted.map(toItem), highlight: [], origin: 'program', issues };
 }
-const toItem = (c: Cand): ChartItem => ({ factId: c.fact_id, label: c.label, value: c.value, date: c.date, unit: c.unit,
+const toItem = (c: Cand): ChartItem => ({ factId: c.fact_id, label: c.label, value: c.value, date: c.date, unit: c.unit, source: c.source,
   refLow: c.ref_low, refHigh: c.ref_high, secondary: c.secondary, ...(c.attrs ? { attrs: c.attrs } : {}) });
 
 type RawChart = { slot?: string; series?: string; type?: string; title?: string; caption?: string;
