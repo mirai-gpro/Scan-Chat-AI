@@ -35,7 +35,7 @@ import { RENDER_VERSION } from '../../src/lib/report-v2/render';
 import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 import { prioritizeBrief, rankTrends } from '../../src/lib/report-v2/brief';
-import { bundleFromDocument, normalizeStoredDocument, mergeRevision, reviseChapters, CONTENT_REVISION, REVISE_PROMPT_VERSION } from '../../src/lib/report-v2/chapter-revise';
+import { bundleFromDocument, checkActionLengths, normalizeStoredDocument, mergeRevision, reviseChapters, CONTENT_REVISION, REVISE_PROMPT_VERSION } from '../../src/lib/report-v2/chapter-revise';
 import { toRaw } from '../../src/lib/report-v2/manuscript';
 
 let pass = 0; const fails: string[] = [];
@@ -193,7 +193,7 @@ async function main() {
       const prev = rOk.document!.manuscript;
       const rawPrev = toRaw(prev) as Record<string, any>;
       const fixPath = 'summary.lead';
-      const chapters = { actionsIntro: { text: '続けたい習慣は続け、確かめたい値は記録しましょう。', evidence_ids: prev.actions[0].title.evidenceIds },
+      const chapters = { actions: rawPrev.actions, actionsIntro: { text: '続けたい習慣は続け、確かめたい値は記録しましょう。', evidence_ids: prev.actions[0].title.evidenceIds },
         diet: { fourWeek: rawPrev.diet.fourWeek }, exercise: { activities: rawPrev.exercise.activities }, trends: rawPrev.trends };
       const meta = { model: 'stub:rev', promptVersion: REVISE_PROMPT_VERSION, generatedAt: '2026-12-07T00:00:00.000Z', round: 1 };
       const mr = mergeRevision(prev, { chapters, wording_fixes: [
@@ -202,7 +202,7 @@ async function main() {
         { path: 'diet.fourWeek[0]', problem: 'homophone', text: 'Z', evidence_ids: [] }] }, meta);
       ok(mr.manuscript.summary.lead.text === prev.summary.lead.text + 'X' && mr.manuscript.summary.lead.model === 'stub:rev', '㉑ 改訂: 表記の直しは LLM の文をそのまま差し込み、生成履歴を付け直す');
       ok(mr.rejectedFixes.length === 2 && mr.rejectedFixes.some((r) => r.reason === 'unknown_path') && mr.rejectedFixes.some((r) => r.reason === 'inside_rewritten_chapter'), '㉑ 改訂: 存在しない位置・書き直し対象の章への直しは採らない');
-      const untouched = walkTexts(prev).filter(({ path }) => path !== fixPath && !/^(diet\.fourWeek|exercise\.activities|trends|actionsIntro)/.test(path));
+      const untouched = walkTexts(prev).filter(({ path }) => path !== fixPath && !/^(diet\.fourWeek|exercise\.activities|trends|actions)/.test(path));
       const after = new Map(walkTexts(mr.manuscript).map(({ path, t }) => [path, t]));
       ok(untouched.every(({ path, t }) => after.get(path) === t || after.get(path)?.text === t.text && after.get(path)?.model === t.model), `㉑ 改訂: 対象外の文 (${untouched.length}) は 1 文字も変わらない`);
       ok(prev.summary.lead.text === rOk.document!.manuscript.summary.lead.text && !('actionsIntro' in prev && prev.actionsIntro?.text === chapters.actionsIntro.text), '㉑ 改訂: 元の原稿 (保存済みの行) は書き換えない');
@@ -231,6 +231,13 @@ async function main() {
         try { const bo = await bundleFromDocument(old, src); await reviseChapters(old, bo, transport); renderReportV2(old, {}); } catch { fine = false; }
         ok(fine && JSON.stringify(old.manuscript.summary) === keep && Array.isArray(old.manuscript.diet.menus) && old.manuscript.diet.menus.length === 0,
           '㉑ 改訂: 欄の欠けた古い保存文書でも落ちない (空で補うだけ・文は変えない)');
+      }
+      {
+        const mm = structuredClone(rOk.document!.manuscript);
+        mm.actions[0] = { ...mm.actions[0], title: { ...mm.actions[0].title, text: 'あ'.repeat(20) } };
+        ok(checkActionLengths(mm).some((i) => i.path === 'actions[0].title') && checkActionLengths(rOk.document!.manuscript).length === 0, '㉑ 表紙の行動の見出しが長ければ改訂で直させる (文は直さない)');
+        const P = readFileSync(join(process.cwd(), 'src/pages/../lib/report-v2/render.ts'), 'utf8');
+        ok(/main\.map\(\(c\) => cardOf\(c, false\)\)\.join\(''\)\}\$\{supp\.map/.test(P), '㉑ 補足の所見は主要所見と同じ格子 (空いた枠を埋め、次のページへこぼさない)');
       }
       ok(typeof CONTENT_REVISION === 'string' && CONTENT_REVISION.length > 0, '㉑ 改訂の版がある');
       const wk2 = readFileSync(join(process.cwd(), 'src/pages/api/cron/report-v2-worker.ts'), 'utf8');
