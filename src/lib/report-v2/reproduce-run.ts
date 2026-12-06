@@ -172,10 +172,10 @@ export async function runReproduceOnce(db: { from: (t: string) => any }): Promis
   if (seenErr) return { status: 'v2_store_unavailable' };
   if (existing?.status === 'processing' && Date.now() - Date.parse(existing.started_at || '1970-01-01') < 20 * 60 * 1000) return { status: 'in_progress' };
   const n = (existing?.attempt_count ?? 0) + 1;
-  // Gemini の割り当て超過 (429) は待てば通る: 30 分おきに最大 24 回 (= 約半日) 試す。他の失敗は 2 回で止める。
+  // Gemini の割り当て超過 (429) は待てば通る: 30 分おきに最大 60 回 (= 約 30 時間。無料枠の日次リセット=太平洋時間 0 時を必ず跨ぐ) 試す。他の失敗は 2 回で止める。
   const quotaWait = existing?.status === 'failed' && String(existing.error ?? '').startsWith('quota_429');
   if (quotaWait) {
-    if (n > 24) return { status: 'gave_up_quota', attempts: existing?.attempt_count };
+    if (n > 60) return { status: 'gave_up_quota', attempts: existing?.attempt_count };
     if (Date.now() - Date.parse(existing.updated_at || '1970-01-01') < 30 * 60 * 1000) return { status: 'waiting_quota' };
   } else if (n > 2) return { status: 'gave_up', attempts: existing?.attempt_count };
   const start = new Date().toISOString();
