@@ -150,10 +150,21 @@ export async function geminiTransport(apiKey: string, model: string, onCall?: (r
       try { task = String((JSON.parse(user) as { task?: unknown }).task ?? 'unknown'); } catch { /* 記録用のみ */ }
       const t0 = Date.now();
       try {
+        // Gemini's constrained schema rejects this long multi-chapter document
+        // with HTTP 400 "too many states". Keep the COMPLETE shape in the prompt,
+        // use JSON MIME without a provider-enforced schema, then run our strict
+        // SHAPE + evidence + numeric validation on the generated manuscript.
+        const isAudit = task === 'audit';
+        const payload = JSON.parse(user) as Record<string, unknown>;
+        const effectiveUser = isAudit ? user : JSON.stringify({
+          ...payload,
+          required_output_json_schema: schema,
+          output_rule: 'Return one valid JSON object matching every property and all array length constraints in required_output_json_schema. Do not omit fields.',
+        });
         const res = await callGemini(apiKey, {
           systemInstruction: { parts: [{ text: system }] },
-          contents: [{ role: 'user', parts: [{ text: user }] }],
-          generationConfig: { responseMimeType: 'application/json', responseSchema: schemaForGemini(schema), maxOutputTokens: 32768 },
+          contents: [{ role: 'user', parts: [{ text: effectiveUser }] }],
+          generationConfig: { responseMimeType: 'application/json', ...(isAudit ? { responseSchema: schemaForGemini(schema) } : {}), maxOutputTokens: 32768 },
         }, model);
         const u = res.usageMetadata ?? {};
         onCall?.({ task, ms: Date.now() - t0, ok: true,
