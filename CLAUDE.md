@@ -1594,6 +1594,9 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
   (公開スイッチ `REPORT_V2_PUBLIC_ENABLED`・`?legacy=1` は撤去)。版選びは `src/lib/report-v2/pick-version.ts` 1 か所:
   最新の受領から作った版 (通常 `<受領>` / 見本再現 `reproduce:%:<受領>`) のうち新しいもの。利用者は ready・管理者は ready/needs_review。
   デモ表示は合成データの V2 (`synthetic:%`)。V2 が無い回は「準備中」(V1 へは落とさない)。
+  **「PDF にして保存する」は V2 にも置く** (`src/lib/report-v2/save-bar.ts` を配信時に差し込む・印刷には出さない・手順は `save-steps.ts`/`ui.save_steps`)。
+  動きは `public/report-v2-print.js`: PC (判定不能でもタッチでなければ) は印刷ダイアログ・スマホは端末の手順。
+  **紙面の改ページ調整スクリプトは CSP のハッシュで許可** (以前は script-src 'self' で止まっていた)。
 - **未実装**: 実 LLM での品質・費用・時間の実測 / ジョブ/DB 永続化/管理プレビュー/承認・公開・V1 切替
   (V2 はまだどこにも公開されない)・見本 HTML の CSS/写真の取り込み・本番 PDF 方式 (S-3)・注意書きの承認。
 
