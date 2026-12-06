@@ -213,4 +213,6 @@ export interface ReportV2Document {
   audit: { reviewFlags: ReviewFlag[] };
   /** 承認前は true (フッタに「試作版・医学的内容確認前」)。 */
   draft: boolean;
+  /** LLM が設計した写真・グラフ (`visuals.ts`)。無ければ紙面は従来の表示。 */
+  visuals?: import('./visuals').ReportVisuals | null;
 }

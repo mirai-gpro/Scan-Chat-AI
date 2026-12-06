@@ -14,6 +14,7 @@ import { assembleDocument } from './compose';
 import { generateManuscript } from './generate';
 import { renderReportV2, type RenderAssets } from './render';
 import type { LlmTransport } from './llm';
+import { generateVisuals, type ImageClient } from './visuals';
 import type { ReportSource } from './source';
 import type { EvidenceBundle, GenerationTrace, ReportV2Document } from './types';
 
@@ -24,6 +25,8 @@ export interface RunOptions extends SelectOptions {
   llm: LlmTransport | null;
   allowRealPatientData?: boolean;
   assets?: RenderAssets;
+  /** 写真・グラフを LLM で設計・生成する (`visuals.ts`)。指定が無ければ行わない。 */
+  visuals?: { imageClient: ImageClient | null; concurrency?: number };
   now?: () => Date;
 }
 
@@ -50,6 +53,11 @@ export async function runReportV2(source: ReportSource, opt: RunOptions): Promis
     return { bundle, generation: trace, document: null, html: null, timings: t };
   }
   const document = assembleDocument(bundle, manuscript, trace, { displayName: opt.displayName });
+  if (opt.visuals && opt.llm) {
+    s = Date.now();
+    document.visuals = await generateVisuals(document, opt.llm, opt.visuals);
+    t.visuals_ms = Date.now() - s;
+  }
   s = Date.now();
   const html = renderReportV2(document, opt.assets); t.render_ms = Date.now() - s;
   return { bundle, generation: trace, document, html, timings: t };
