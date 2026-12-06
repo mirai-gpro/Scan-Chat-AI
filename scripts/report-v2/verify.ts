@@ -105,6 +105,8 @@ async function main() {
     ok(codes('根拠なし', []).includes('no_evidence') && codes('不明', ['zz-999']).includes('unknown_evidence'), '⑧ 根拠 ID 無し/不明を検出');
     ok(codes('2025年12月25日の空腹時血糖').length === 0 && codes('2025年12月24日の空腹時血糖').includes('date_not_in_evidence'), '⑧ 日付は根拠の検査日と一致させる');
     ok(codes(`空腹時血糖は${hc.value}mg/dLで基準範囲内でした`).includes('range_contradiction'), '⑧ 範囲外を「基準内」と書いたら検出 (意味の不一致)');
+    ok(!codes('血圧は基準内に収まっていますが、空腹時血糖などには注意が必要です').includes('range_contradiction'), '⑧ 正常な血圧と異常な血糖を対比しても誤検出しない');
+    ok(!codes('空腹時血糖には注意が必要です。一方、血圧は基準内です').includes('range_contradiction'), '⑧ 異常値の後に正常値を示しても誤検出しない');
     ok(codes('（合成）の本文に基づく説明', ['el:abstract']).length === 0, '⑧ Elith 原文の章 (el:) を根拠に引ける');
 
     // ⑨ LLM 原稿の生成ループ (スタブ。固定文へは決して落ちない)
