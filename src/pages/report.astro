@@ -19,6 +19,7 @@ import { WELLNESS_AGE_LABEL } from '../lib/wellness-age';
 import { resolveViewer, viewerLinkQuery, viewerPathPrefix } from '../lib/viewer';
 import { viewModeFromRequest } from '../lib/view-mode';
 import { noStore } from '../lib/http-cache';
+import { getServerSupabase } from '../lib/supabase';
 
 /**
  * AI疾病予防報告書 — 受領 JSON からアプリが生成する報告書。
@@ -53,6 +54,23 @@ const viewMode = viewModeFromRequest(Astro, viewer);
  * **代理表示中 (`?u=` で他人を見ている) は渡さない** — 相手の実データを見せるため。
  */
 const u = viewer.uid;
+/**
+ * Production V2 switch: only redirect when the new report has actually generated
+ * successfully. Set REPORT_V2_PUBLIC_ENABLED=true to activate after comparison.
+ * ?legacy=1 always shows the V1 implementation for immediate rollback/comparison.
+ */
+if (u && url.searchParams.get('legacy') !== '1' &&
+    (import.meta.env.REPORT_V2_PUBLIC_ENABLED || process.env.REPORT_V2_PUBLIC_ENABLED) === 'true') {
+  const sb = getServerSupabase();
+  if (sb) {
+    const { data: v2 } = await (sb.schema('diagnosis') as any)
+      .from('report_v2_versions').select('id')
+      .eq('diagnostic_user_id', u).eq('status','ready')
+      .order('completed_at',{ascending:false}).limit(1).maybeSingle();
+    if (v2) return Astro.redirect('/report-v2' + url.search, 302);
+  }
+}
+
 /** 印刷/PDF 用ビュー。全展開・UI なし。 */
 const isPrint = url.searchParams.get('print') === '1';
 /*

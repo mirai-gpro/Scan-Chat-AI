@@ -1,0 +1,235 @@
+/**
+ * `npm run verify:report-v2` — V2 経路の検証 (合成データのみ・外部送信なし・サーバ不要)。
+ *
+ * 実患者データは使わない。ZIP と同じ構成の合成スナップショットを一時ディレクトリに作って通す。
+ * LLM はスタブ (`stub-llm.ts`) で、生成・検証・再編集・監査の経路と、固定文へ落ちないことを見る。
+ */
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { writeSyntheticSnapshot, SYN_UID } from './synthetic';
+import { DirSource } from '../../src/lib/report-v2/dir-source';
+import { buildInventory } from '../../src/lib/report-v2/inventory';
+import { selectData } from '../../src/lib/report-v2/selection';
+import { buildEvidenceBundle, parseReferences } from '../../src/lib/report-v2/evidence';
+import { checkText, indexEvidence } from '../../src/lib/report-v2/validate';
+import { buildLlmInput, PROMPT_VERSION } from '../../src/lib/report-v2/llm';
+import { MAX_REVISIONS } from '../../src/lib/report-v2/generate';
+import { walkTexts } from '../../src/lib/report-v2/manuscript';
+import { renderReportV2 } from '../../src/lib/report-v2/render';
+import { runReportV2 } from '../../src/lib/report-v2/pipeline';
+import { L } from '../../src/lib/report-v2/labels';
+import { NOTICE_STATUS, PREVIEW_BANNERS } from '../../src/lib/report-v2/notices';
+import type { EvidenceText } from '../../src/lib/report-v2/types';
+import { stubTransport, type StubMode } from './stub-llm';
+import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
+import type { CurrentFormat } from '../../src/lib/report-v2/selection';
+
+let pass = 0; const fails: string[] = [];
+const ok = (cond: unknown, name: string) => { if (cond) pass++; else fails.push(name); };
+
+const PINS: Partial<Record<CurrentFormat, string>> = {
+  HealthCheckupData: '2025_12_25', HealthAgeData: '2025_12_25', Other: '2026_09_02',
+  GeneticTestResultData: '2026_10_05', LifestyleQuestionnaireData: '2026_10_05',
+};
+
+async function main() {
+  const tmp = mkdtempSync(join(tmpdir(), 'rv2-verify-'));
+  try {
+    const root = writeSyntheticSnapshot(tmp);
+    const src = new DirSource(root);
+    const inv = await buildInventory(src);
+
+    // ① 全件台帳
+    ok(inv.files.length === 26, `① 全 26 本を台帳化 (実際 ${inv.files.length})`);
+    ok(inv.files.filter((f) => f.entry.side === 'output').length === 8, '① 受領 8 本');
+    ok(inv.files.filter((f) => f.entry.side === 'input').length === 18, '① 納品 17 本 + 別 UID 1 本');
+    ok(new Set(inv.files.map((f) => f.entry.sha256)).size >= 20 && inv.files.every((f) => /^[0-9a-f]{64}$/.test(f.entry.sha256)), '① SHA-256 を全件に付与');
+    const gen = inv.files.find((f) => f.entry.kind === 'GeneticTestResultData')!.entry;
+    ok(gen.folderDate === '2026_10_05' && gen.internalTestDate === '2023-05-11', '① 遺伝子: フォルダ日と内部検査日を別に保持');
+    const life = inv.files.find((f) => f.entry.kind === 'LifestyleQuestionnaireData')!.entry;
+    ok(life.internalTestDate === '2026-09-30', '① 問診: 回答日を保持');
+
+    // ② 世代 (再現モード)
+    const sel = selectData(inv, { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS });
+    ok(sel.generations.map((g) => g.date).join() === '2026_10_05,2026_11_29', '② 受領 2 世代を認識');
+    ok(sel.generation === '2026_11_29', '② 再現モードは 11/29 を採用');
+    ok(sel.manifest.length === inv.files.length, '② manifest は全ファイルを 1 行ずつ持つ');
+    ok(sel.manifest.filter((m) => m.receivedGeneration === '2026_10_05').every((m) => m.selectedRole === 'excluded' && /別の受領世代/.test(m.excludedReason ?? '')), '② 10/05 世代は混用せず理由つきで除外');
+    const b = buildEvidenceBundle(inv, sel, { uid: SYN_UID, mode: 'reproduce', synthetic: true });
+    ok(b.elithSections.find((s) => s.key === 'abstract')?.text.includes('2026_11_29'), '② 本文は選定世代のもの');
+    ok(b.elithSections.every((s) => !s.text.includes('2026_10_05 世代')), '② 旧世代の本文が混ざらない');
+
+    // ③ 通常モード
+    const seln = selectData(inv, { uid: SYN_UID, mode: 'normal' });
+    ok(seln.generation === '2026_11_29', '③ 通常モード: 揃った最新世代');
+    ok(seln.flags.some((f) => f.code === 'input_link_unproven'), '③ 通常モード: 対応未証明を要確認にする');
+    ok(seln.flags.some((f) => f.code === 'multiple_generations'), '③ 通常モード: 複数世代を明示');
+    ok(seln.current.GeneticTestResultData?.entry.folderDate === '2026_10_05', '③ 通常モード: 世代日以前の最新を候補');
+
+    // ④ 別 UID
+    ok(sel.flags.some((f) => f.code === 'client_id_mismatch'), '④ 別 UID を検出');
+    ok(!b.facts.some((f) => f.sourceKey.includes('0000000000bb')), '④ 別 UID の値は事実に入らない');
+    ok(!b.facts.some((f) => f.value === 9.9), '④ 別 UID の値 (9.9) が紙面候補に無い');
+
+    // ⑤ 重複値
+    const g = b.facts.filter((f) => f.domain === 'genetic');
+    ok(!g.some((f) => f.name === '大腸がん'), '⑤ 遺伝子の同名別値はどちらも採らない');
+    ok(g.length === 5 && g.some((f) => f.name === '口腔がん'), '⑤ 他の遺伝子項目は止めない');
+    ok(b.flags.some((f) => f.code === 'genetic_duplicate_conflict' && f.scope === 'genetic:大腸がん'), '⑤ 局所保留として記録');
+
+    // ⑥ AI 予測は入力どおり
+    const ai = b.facts.filter((f) => f.domain === 'ai_prediction');
+    ok(ai.length === 6 && ai.find((f) => f.name === '脂質異常症')?.value === 15.9, '⑥ AI 予測は選定ファイルの値そのまま');
+    ok(ai.every((f) => f.testDate === '2026-09-02'), '⑥ AI 予測の検査日は内部 test_date');
+
+    // ⑦ 推移
+    const ua = b.trends.find((t) => t.kind === 'BloodTestData' && t.name === '尿酸');
+    ok(ua && ua.points.map((p) => p.date).join() === '2024-12-22,2025-02-09,2025-05-22,2025-09-11', '⑦ 血液の尿酸 4 回 (年つき・昇順)');
+    ok(!b.trends.some((t) => t.points.some((p) => p.date === '2025-12-25') && t.kind === 'BloodTestData'), '⑦ 健診の値を血液系列に混ぜない');
+
+    // ⑧ 検証: 問題を返すだけで文章は変えない
+    const ix = indexEvidence(b);
+    const hc = b.facts.find((f) => f.name === '空腹時血糖' && f.testDate === '2025-12-25')!;
+    const et = (text: string, ids = [hc.factId]): EvidenceText => ({ text, evidenceIds: ids, origin: 'llm', model: 'stub:t', promptVersion: 'x', generatedAt: '2026-12-05T00:00:00Z', round: 0, medicalReviewRequired: true });
+    const codes = (text: string, ids?: string[]) => checkText('t', et(text, ids), ix).map((i) => i.code);
+    ok(codes(`空腹時血糖は${hc.value}mg/dLでした`).length === 0, '⑧ 根拠どおりの数値は問題なし');
+    ok(codes('空腹時血糖は130mg/dLでした').includes('number_not_in_evidence'), '⑧ 根拠に無い数値を検出');
+    ok(codes('食事は1200kcal以下に制限しましょう').includes('forbidden_expression'), '⑧ 栄養制限の創作を検出');
+    ok(codes('HbA1cの確認を相談しましょう').length === 0, '⑧ HbA1c の 1 は数値扱いしない');
+    ok(codes('糖尿病と診断されます').includes('forbidden_expression') && codes('今すぐ受診してください').includes('forbidden_expression'), '⑧ 診断の断定・受診時期の独断を検出');
+    ok(codes('<b>強調</b>').includes('markup_or_url'), '⑧ マークアップを検出');
+    ok(codes('根拠なし', []).includes('no_evidence') && codes('不明', ['zz-999']).includes('unknown_evidence'), '⑧ 根拠 ID 無し/不明を検出');
+    ok(codes('2025年12月25日の空腹時血糖').length === 0 && codes('2025年12月24日の空腹時血糖').includes('date_not_in_evidence'), '⑧ 日付は根拠の検査日と一致させる');
+    ok(codes(`空腹時血糖は${hc.value}mg/dLで基準範囲内でした`).includes('range_contradiction'), '⑧ 範囲外を「基準内」と書いたら検出 (意味の不一致)');
+    ok(codes('（合成）の本文に基づく説明', ['el:abstract']).length === 0, '⑧ Elith 原文の章 (el:) を根拠に引ける');
+
+    // ⑨ LLM 原稿の生成ループ (スタブ。固定文へは決して落ちない)
+    const llmInput = buildLlmInput(b);
+    const inJson = JSON.stringify(llmInput);
+    ok(!inJson.includes(SYN_UID) && !inJson.includes('date/') && !inJson.includes('sha256'), '⑨ LLM 入力に UID・パス・SHA を含めない');
+    ok(llmInput.facts.length === b.facts.length, `⑨ LLM 入力は全事実を渡す (間引かない: ${llmInput.facts.length}/${b.facts.length})`);
+    ok(llmInput.facts.some((f) => f.range_vs_reference === 'in') && ['ai_prediction', 'genetic', 'lifestyle', 'health_age'].every((d) => llmInput.facts.some((f) => f.domain === d)), '⑨ 正常値・AI予測・遺伝子・問診・ウェルネス年齢も渡す');
+    ok(llmInput.elith_sections.every((s, i) => s.text === b.elithSections[i].text), '⑨ Elith 原文は全章を切り詰めずに渡す');
+    const base = { uid: SYN_UID, mode: 'reproduce' as const, generation: '2026_11_29', pins: PINS, displayName: 'テスト', synthetic: true, now: () => new Date('2026-12-05T00:00:00Z') };
+    const run = (mode: StubMode, extra: Record<string, unknown> = {}) => { const llm = stubTransport(mode); return runReportV2(src, { ...base, llm, ...extra }).then((r) => ({ r, llm })); };
+
+    const { r: rOk, llm: lOk } = await run('ok');
+    ok(rOk.generation.status === 'complete_pending_approval' && rOk.html, '⑨ 成功: 検証・監査とも問題なし → 承認待ち');
+    ok(lOk.calls.join() === 'generate,audit', '⑨ 成功: 第 1 段 生成 → 第 2 段 監査');
+    const texts = walkTexts(rOk.document!.manuscript);
+    ok(texts.length > 80 && texts.every(({ t }) => t.origin === 'llm' && t.model === 'stub:ok' && t.promptVersion === PROMPT_VERSION && t.generatedAt === '2026-12-05T00:00:00.000Z' && t.evidenceIds.length > 0 && t.medicalReviewRequired), `⑨ 全文章 (${texts.length}) に origin=llm・モデル・プロンプト版・生成時刻・根拠`);
+    ok(rOk.generation.inputCoverage.facts === b.facts.length && rOk.generation.inputCoverage.elithSections.length === b.elithSections.length, '⑨ 入力の内訳を生成履歴に残す');
+
+    for (const mode of ['no_response', 'unparsable'] as const) {
+      const { r, llm } = await run(mode);
+      ok(r.generation.status === 'generation_failed' && r.html === null && r.document === null, `⑨ ${mode}: 生成未完了・紙面を作らない (固定文へ落ちない)`);
+      ok(llm.calls.length === 1 + MAX_REVISIONS && llm.calls.every((c) => c === 'generate'), `⑨ ${mode}: 上限まで LLM に生成し直させる`);
+    }
+    const { r: rFix } = await run('fabricate_then_fix');
+    ok(rFix.generation.status === 'complete_pending_approval' && rFix.generation.rounds.map((x) => `${x.kind}:${x.ok}`).join() === 'generate:false,revise:true,audit:true', '⑨ 根拠の無い数値 → LLM に返して再編集 → 解消');
+    ok(rFix.generation.rounds[0].issues.some((i) => i.code === 'number_not_in_evidence') && !rFix.html!.includes('250'), '⑨ 再編集後の原稿に誤りが残らない');
+    ok(walkTexts(rFix.document!.manuscript).every(({ t }) => t.round === 1), '⑨ 再編集で書かれた文は回 (round) を持つ');
+
+    const { r: rBad } = await run('fabricate_always');
+    ok(rBad.generation.status === 'needs_review' && rBad.generation.unresolved.some((i) => i.code === 'number_not_in_evidence'), '⑨ 直らない → 管理者要確認 (未解決を記録)');
+    ok(!!rBad.document?.manuscript.summary.improvements[0]?.text.includes('250'), '⑨ 不合格の文を黙って消さない (原稿はそのまま・公開不可)');
+    ok(rBad.html!.includes(PREVIEW_BANNERS.needsReview), '⑨ 要確認の紙面には公開不可の帯');
+    ok(rBad.generation.unresolved.some((i) => i.code === 'audit_not_run'), '⑨ 検証が解消しないまま監査済みと扱わない');
+
+    for (const [mode, code] of [['missing_chapter', 'count_out_of_range'], ['unknown_evidence', 'unknown_evidence'], ['semantic_mismatch', 'range_contradiction'], ['audit_flags', 'contradiction'], ['audit_unavailable', 'audit_unavailable']] as const) {
+      const { r } = await run(mode);
+      ok(r.generation.status === 'needs_review' && r.generation.unresolved.some((i) => i.code === code), `⑨ ${mode}: 要確認 (${code})`);
+    }
+    const { r: rAud } = await run('audit_once');
+    ok(rAud.generation.status === 'complete_pending_approval' && rAud.generation.rounds.map((x) => x.kind).join() === 'generate,audit,revise,audit', '⑨ 監査の指摘 → 再編集 → 再検証 → 再監査');
+
+    const { r: rReal, llm: lReal } = await run('ok', { synthetic: false });
+    ok(rReal.generation.status === 'generation_failed' && rReal.generation.error === 'real_patient_data_not_approved' && lReal.calls.length === 0 && rReal.html === null, '⑨ 実患者データは LLM に送らず、固定文でも組まない');
+    const rNone = await runReportV2(src, { ...base, llm: null });
+    ok(rNone.generation.status === 'generation_failed' && rNone.html === null, '⑨ LLM が無ければ生成未完了 (固定文で組まない)');
+
+    // ⑩ 紙面 (スタブ原稿)
+    const r = (await run('ok', { displayName: '<script>alert(1)</script>様' })).r;
+    const html = r.html!;
+    ok(!html.includes('<script>alert') && html.includes('&lt;script&gt;'), '⑩ 氏名をエスケープ');
+    ok(!/様様/.test(html), '⑩ 「様」を二重に付けない');
+    ok(html.includes(PREVIEW_BANNERS.stub), '⑩ スタブ原稿には検証用の帯');
+    const escT = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const shownTexts = walkTexts(r.document!.manuscript);
+    const missing = shownTexts.filter(({ t }) => t.text && !html.includes(escT(t.text)));
+    ok(missing.length === 0, `⑩ LLM 原稿の全文が無改変で紙面に載る (欠け ${missing.length}: ${missing.slice(0, 3).map((x) => x.path).join(',')})`);
+    const visible = html.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<[^>]+>/g, ' ');
+    for (const w of ['S3', 'JSON', 'Elith', SYN_UID, 'report_text', 'needs_review', 'fact_id', 'stub:ok']) ok(!visible.includes(w), `⑩ 顧客の紙面に「${w}」を出さない`);
+    for (const h of ['今月から始める', '今回の結果のポイント', 'AI疾病予測', '遺伝子検査', '気になる数値', '検査値の推移', 'メニュー例', '行動チェックシート① 食事', '参考資料']) ok(html.includes(h), `⑩ 章「${h}」がある`);
+    const order = ['今回の結果のポイント', 'AI疾病予測｜', '遺伝子検査｜', '気になる数値と'].map((h) => html.indexOf(h));
+    ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), '⑩ 結果のポイント → AI予測 → 遺伝子 → 数値と行動 の順');
+    ok(html.includes('2024/12/22'), '⑩ 推移の日付に年を出す');
+    ok(html.includes('href="https://www.mhlw.go.jp/"') && !visible.includes('https://'), '⑩ 参考資料は資料名＋裏リンク');
+    ok(html.includes('（試作版・医学的内容確認前）'), '⑩ 未承認はフッタに試作版を明示');
+    ok(!/checked|✓/.test(html), '⑩ チェック欄は空欄 (実施を捏造しない)');
+    const shown = [...html.matchAll(/<span class="bv">([\d.]+)%<\/span>/g)].map((m) => Number(m[1]));
+    ok(shown.length === 5 && shown.every((n) => ai.some((f) => f.value === n)), '⑩ AI 予測の表示値は事実と一致 (上位 5)');
+    ok(shown.join() === [...shown].sort((x, y) => y - x).join(), '⑩ 並びはコードで降順');
+    ok(r.document!.manuscript.diet.menus.length === (html.match(/class="menu"/g) ?? []).length, '⑩ メニュー例は LLM が書いた件数だけ (固定の献立を足さない)');
+    let threw = false; try { renderReportV2({ ...r.document!, generation: { ...r.generation, status: 'generation_failed' } }); } catch { threw = true; }
+    ok(threw, '⑩ 生成未完了の文書は描かない');
+
+    // ⑪ 材料が無い章は出さない
+    const noAi = (await run('ok', { pins: { ...PINS, Other: '1999_01_01' } })).r;
+    ok(!noAi.html!.includes('AI疾病予測｜') && noAi.html!.includes('遺伝子検査｜'), '⑪ AI 予測が無い回はその章だけ出さない');
+
+    // ⑭ 静的確認: プログラムは顧客向けの文章を書かない
+    const DIR = 'src/lib/report-v2';
+    const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/([^:\\])\/\/[^'"`\n]*$/gm, '$1');
+    const JP = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+    for (const f of ['render.ts', 'compose.ts', 'pipeline.ts']) {
+      const code = strip(readFileSync(join(DIR, f), 'utf8'));
+      ok(!JP.test(code), `⑭ ${f} に日本語の文字列が無い (文章はラベル・注意書き・LLM 原稿からだけ)`);
+    }
+    const allSrc = readdirSync(DIR).filter((f) => f.endsWith('.ts')).map((f) => [f, readFileSync(join(DIR, f), 'utf8')] as const);
+    ok(allSrc.every(([, c]) => !/function templateTextPlan|approved_template|from '\.\/catalog'/.test(strip(c))), '⑭ 固定文で組む処理 (templateTextPlan・catalog) が無い');
+    ok(!existsSync(join(DIR, 'catalog.ts')), '⑭ 固定の献立・運動・助言の文例 (catalog.ts) を置かない');
+    ok(allSrc.every(([, c]) => !/stub-llm/.test(c)), '⑭ src からスタブを import しない');
+    ok(!/fallback|template/i.test(strip(readFileSync(join(DIR, 'pipeline.ts'), 'utf8'))), '⑭ pipeline に固定文フォールバックが無い');
+    const longLabels = Object.entries(L).filter(([, v]) => v.includes('。') || v.length > 32);
+    ok(longLabels.length === 0, `⑭ 画面ラベルは文ではない (「。」なし・32 字以内: ${longLabels.map(([k]) => k).join(',')})`);
+    ok(NOTICE_STATUS === 'pending_approval', '⑭ 注意書きは承認待ちとして扱う');
+
+    // ⑫ 取得範囲
+    const pf = prefixesFor(SYN_UID);
+    ok(pf.output === `output/user/${SYN_UID}/` && pf.input === `user/${SYN_UID}/`, '⑫ S3 は 2 プレフィックス全体 (日付で絞らない)');
+    let bad = false; try { prefixesFor('../x'); } catch { bad = true; }
+    ok(bad, '⑫ UUID 以外の uid を拒否');
+    ok(!isSafeRelativeKey('../a') && !isSafeRelativeKey('/a') && isSafeRelativeKey('date/2026_11_29/a.json'), '⑫ 相対キーの .. と絶対パスを拒否');
+    ok(parseReferences('1. 厚生労働省「A」 https://x.example/a\n2. 文部科学省「B」').map((x) => x.url).join() === 'https://x.example/a,', '⑫ 参考資料 URL は本文にあるものだけ');
+
+    // ⑬ V1 を変えていない
+    const V1 = ['src/lib/report-adapter.ts', 'src/lib/report-model.ts', 'src/lib/report-sections.ts', 'src/lib/report-view.ts',
+      'src/lib/report-gate.ts', 'src/lib/report-fingerprint.ts', 'src/lib/report-approval.ts', 'src/lib/elith-intake.ts', 'src/lib/elith-report-ingest.ts', 'src/lib/s3.ts'];
+    const BASE = process.env.V1_BASE ?? 'origin/claude/awesome-carson-UeyUZ';
+    let hasBase = true;
+    try { execFileSync('git', ['rev-parse', '--verify', '-q', BASE], { stdio: 'ignore' }); } catch { hasBase = false; }
+    if (!hasBase) console.warn(`⚠ ⑬ 基準 ${BASE} が無いため V1 不変の確認を実行できませんでした (合格扱いにしない)`);
+    else {
+      let v1Clean = true;
+      try { execFileSync('git', ['diff', '--quiet', BASE, '--', ...V1]); } catch { v1Clean = false; }
+      ok(v1Clean, `⑬ V1 の本体・承認・取込・S3 を ${BASE} から 1 行も変えていない (報告書の入口は V2 切替対象)`);
+      const reportEntry = readFileSync(join(process.cwd(), 'src/pages/report.astro'), 'utf8');
+      ok(reportEntry.includes("url.searchParams.get('legacy') !== '1'") &&
+        reportEntry.includes("REPORT_V2_PUBLIC_ENABLED") && reportEntry.includes("status','ready"),
+        '⑬ 本番の V2 切替は明示フラグ＋ready の場合だけ、legacy=1 で V1 に戻せる');
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+
+  if (fails.length) {
+    console.error(`❌ verify:report-v2 — ${fails.length} 件 FAIL / ${pass} PASS`);
+    for (const f of fails) console.error('  ✗ ' + f);
+    process.exit(1);
+  }
+  console.log(`✅ verify:report-v2 — ${pass} 件すべて PASS`);
+}
+main().catch((e) => { console.error(e); process.exit(1); });

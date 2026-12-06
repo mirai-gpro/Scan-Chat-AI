@@ -1,0 +1,99 @@
+/**
+ * Server-only V2 worker. Elith intake continues to populate diagnosis_results.
+ * This job reads complete received generations from S3, generates the V2 report,
+ * and persists versioned HTML for the viewer. Does not replace/delete V1.
+ * Requires CRON_SECRET (Vercel) or ADMIN_API_KEY.
+ */
+import type { APIRoute } from 'astro';
+import { getServerSupabase } from '../../../lib/supabase';
+import { runLiveReportV2 } from '../../../lib/report-v2/live-run';
+
+export const prerender = false;
+export const config = { maxDuration: 800 };
+
+type Row = { diagnostic_user_id: string; source_key: string; received_at: string };
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { 'content-type':'application/json', 'cache-control':'no-store' } });
+
+function authorized(request: Request): boolean {
+  const cron = import.meta.env.CRON_SECRET || process.env.CRON_SECRET;
+  const admin = import.meta.env.ADMIN_API_KEY || process.env.ADMIN_API_KEY;
+  const provided = /^Bearer\s+(.+)$/i.exec((request.headers.get('authorization') || '').trim())?.[1];
+  return !!provided && (!!cron && provided === cron || !!admin && provided === admin);
+}
+function sourceGeneration(uid: string, key: string): string | null {
+  const m = new RegExp('^output/user/' + uid.replace(/[-]/g, '\\-') + '/date/(\\d{4}_\\d{2}_\\d{2})/?$', 'i').exec(key);
+  return m?.[1] ?? null;
+}
+export const GET: APIRoute = async ({request}) => {
+  if (!authorized(request)) return json({ok:false,error:'unauthorized'},401);
+  if ((import.meta.env.REPORT_V2_REAL_DATA_ENABLED || process.env.REPORT_V2_REAL_DATA_ENABLED) !== 'true') {
+    return json({ok:false,status:'disabled',error:'REPORT_V2_REAL_DATA_ENABLED is not true'},503);
+  }
+  const sb = getServerSupabase();
+  if (!sb) return json({ok:false,error:'database_not_configured'},503);
+  const db = sb.schema('diagnosis') as any;
+  // One candidate per invocation; on every subsequent cron tick, continue with remaining rows.
+  const {data: rows, error: scanErr} = await db.from('diagnosis_results')
+    .select('diagnostic_user_id,source_key,received_at').eq('status','received')
+    .like('source_key','output/user/%').order('received_at',{ascending:false}).limit(100);
+  if (scanErr) return json({ok:false,error:'scan_failed'},500);
+  for (const row of (rows || []) as Row[]) {
+    const gen = sourceGeneration(row.diagnostic_user_id,row.source_key);
+    if (!gen) continue;
+    const {data: existing,error: seenErr} = await db.from('report_v2_versions')
+      .select('status,attempt_count,started_at').eq('source_key',row.source_key).maybeSingle();
+    if (seenErr) return json({ok:false,error:'v2_store_unavailable'},500);
+    if (existing && ['ready','needs_review'].includes(existing.status)) continue;
+    if (existing?.status === 'processing' &&
+       Date.now() - Date.parse(existing.started_at || '1970-01-01') < 20*60*1000) continue;
+    const n = (existing?.attempt_count || 0) + 1;
+    if (n > 3) continue;
+    const start = new Date().toISOString();
+    // Idempotent claim; a concurrent worker that loses the race skips this run.
+    let claimed: any;
+    if (!existing) {
+      const r = await db.from('report_v2_versions')
+        .insert({diagnostic_user_id:row.diagnostic_user_id,source_key:row.source_key,
+          selected_generation:gen,status:'processing',attempt_count:1,started_at:start})
+        .select('id').maybeSingle();
+      if (r.error || !r.data) continue;
+      claimed = r.data;
+    } else {
+      const r = await db.from('report_v2_versions')
+        .update({status:'processing',attempt_count:n,started_at:start,error:null})
+        .eq('source_key',row.source_key).eq('status',existing.status)
+        .eq('attempt_count',existing.attempt_count).select('id').maybeSingle();
+      if (r.error || !r.data) continue;
+      claimed = r.data;
+    }
+    try {
+      // Patient's stored name is only used on the HTML. Never included in the LLM input.
+      const {data: profile} = await db.from('app_users').select('display_name_cache')
+        .eq('diagnostic_user_id',row.diagnostic_user_id).maybeSingle();
+      const displayName = profile?.display_name_cache ? String(profile.display_name_cache) + '様' : 'お客様';
+      const result = await runLiveReportV2(row.diagnostic_user_id,displayName);
+      if (result.selectedGeneration !== gen) throw new Error('selected_generation_changed');
+      const status = result.status === 'complete_pending_approval' ? 'ready'
+        : result.status === 'needs_review' ? 'needs_review' : 'failed';
+      const {error: writeError} = await db.from('report_v2_versions').update({
+        status, selected_generation:result.selectedGeneration, html:result.html,
+        document:result.document, generation:result.generation, calls:result.calls,
+        timings:result.timings, completed_at:new Date().toISOString(),
+        error:status === 'failed' ? 'generation_failed' : null,
+        updated_at:new Date().toISOString(),
+      }).eq('id',claimed.id);
+      if (writeError) throw new Error('v2_write_failed');
+      return json({ok:status !== 'failed',status,generation:result.selectedGeneration,
+        rounds:result.calls.length,hasHtml:!!result.html});
+    } catch(e) {
+      const msg = e instanceof Error ? e.message.slice(0,120) : 'v2_worker_exception';
+      await db.from('report_v2_versions').update({
+        status:'failed',error:msg,updated_at:new Date().toISOString(),
+      }).eq('id',claimed.id);
+      console.error('[report-v2] generation failed:',msg);
+      return json({ok:false,status:'failed',error:msg},500);
+    }
+  }
+  return json({ok:true,status:'no_pending_generations'});
+};

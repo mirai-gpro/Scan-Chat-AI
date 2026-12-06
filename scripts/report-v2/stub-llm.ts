@@ -1,0 +1,148 @@
+/**
+ * **試験専用の LLM スタブ** (scripts/ にだけ置く。src からは import しない)。
+ *
+ * 本物の LLM の代わりに、入力 JSON から原稿 JSON を返す。目的は**経路の検証**
+ * (生成 → 検証 → 再編集 → 監査 → 状態) と紙面の組版確認で、文章の品質は検証しない。
+ * モデル名は必ず `stub:` で始まり、紙面には「検証用スタブ原稿 (LLM 未接続)」の帯が出る。
+ * **これを本番の文章生成に使ってはいけない** (発注者指示: 文章は LLM 専任)。
+ */
+import type { LlmTransport } from '../../src/lib/report-v2/llm';
+
+export type StubMode =
+  | 'ok' | 'no_response' | 'unparsable'
+  | 'fabricate_then_fix' | 'fabricate_always'
+  | 'missing_chapter' | 'unknown_evidence' | 'semantic_mismatch'
+  | 'audit_flags' | 'audit_once' | 'audit_unavailable';
+
+type InFact = {
+  fact_id: string; domain: string; item: string; value: number | string; unit: string | null;
+  range_vs_reference: 'high' | 'low' | 'in' | null; is_current_checkup: boolean; test_date: string | null;
+  attrs: Record<string, unknown> | null;
+};
+type In = { facts: InFact[]; elith_sections: { evidence_id: string }[]; trends: { item: string; points: { fact_id: string }[] }[] };
+
+const jp = (iso: string | null) => { if (!iso) return ''; const [y, m, d] = iso.split('-').map(Number); return `${y}年${m}月${d}日`; };
+
+export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: boolean; unknown?: boolean; mismatch?: boolean } = {}) {
+  const F = input.facts;
+  const el = input.elith_sections[0]?.evidence_id ?? F[0]?.fact_id;
+  const T = (text: string, ids: (string | undefined)[]) => ({ text, evidence_ids: ids.filter((x): x is string => !!x) });
+  const val = (f: InFact) => `${f.value}${f.unit ? f.unit : ''}`;
+  const cur = F.filter((f) => f.domain === 'lab' && f.is_current_checkup);
+  const att = cur.filter((f) => f.range_vs_reference === 'high' || f.range_vs_reference === 'low');
+  const good = cur.filter((f) => f.range_vs_reference === 'in');
+  const ls = (re: RegExp) => F.filter((f) => f.domain === 'lifestyle' && re.test(f.item));
+  const sleep = ls(/睡眠/); const alc = ls(/飲酒/); const smk = ls(/喫煙/); const walk = ls(/ウォーキング|運動/); const veg = ls(/野菜|海藻/);
+  const ai = F.filter((f) => f.domain === 'ai_prediction').sort((a, b) => Number(b.value) - Number(a.value));
+  const gn = F.filter((f) => f.domain === 'genetic').sort((a, b) => Number(b.value) - Number(a.value));
+  const id = (fs: InFact[]) => fs[0]?.fact_id ?? el;
+  const ck = att[0]?.test_date ?? cur[0]?.test_date ?? null;
+
+  const improvements = att.slice(0, 4).map((f) => T(`${f.item}は${val(f)}で、検査票の基準範囲から外れています。`, [f.fact_id]));
+  if (opt.fabricate && att[0]) improvements[0] = T(`${att[0].item}は250${att[0].unit ?? ''}でした。`, [att[0].fact_id]);
+  if (opt.mismatch && att[0]) improvements[0] = T(`${att[0].item}は${val(att[0])}で、基準範囲内でした。`, [att[0].fact_id]);
+
+  const actions = [
+    { theme: 'diet', title: T('主食・主菜・副菜をそろえる', [id(veg)]), description: T('毎食、野菜や海藻の副菜を一品そえて、組み合わせを整えます。', [id(veg)]), tracking: T('そろえた食事の回数', [id(veg)]) },
+    { theme: 'exercise', title: T('歩く習慣を続ける', [id(walk)]), description: T(`ウォーキング（${walk[0] ? walk[0].value : ''}）を続け、座りっぱなしの時間を区切ります。`, [id(walk)]), tracking: T('歩いた日', [id(walk)]) },
+    { theme: 'sleep', title: T('睡眠時間を確かめる', [id(sleep)]), description: T('就寝・起床の時刻と、朝の休養感を書きとめます。', [id(sleep)]), tracking: T('睡眠時間と休養感', [id(sleep)]) },
+    { theme: 'alcohol', title: T('飲酒を見える化する', [id(alc)]), description: T('飲んだ日と量を記録し、飲まない日をつくれたかを振り返ります。', [id(alc)]), tracking: T('飲酒日と量', [id(alc)]) },
+    { theme: 'checkup', title: T('結果票を持って相談する', att.map((f) => f.fact_id)), description: T(`${att.slice(0, 3).map((f) => f.item).join('・')}について、結果票を持参して医療機関で確認します。`, att.map((f) => f.fact_id)), tracking: T('相談したい項目のメモ', att.map((f) => f.fact_id)) },
+  ];
+  if (opt.missing) actions.length = 3;
+
+  const m = {
+    actions,
+    summary: {
+      lead: T(`${jp(ck)}の健診結果と生活習慣の回答から、続けたい点と確かめたい点をまとめました。`, [id(cur)]),
+      strengths: good.slice(0, 3).map((f) => T(`${f.item}は${val(f)}で、検査票の基準範囲内です。`, [f.fact_id])),
+      improvements,
+      priority: T('結果票を持参して医療機関に相談し、毎日の食事・歩行・飲酒・睡眠を記録します。', att.map((f) => f.fact_id)),
+    },
+    diet: {
+      lead: T('野菜や海藻を食べる習慣を土台に、組み合わせを整えます。', [id(veg)]),
+      focus: att.slice(0, 3).map((f) => T(`${f.item}（${val(f)}）を意識した食事の組み立て`, [f.fact_id])),
+      good: veg.map((f) => T(`${f.item}：${f.value}`, [f.fact_id])),
+      staple: T('白米に大麦などを組み合わせ、量を確かめます。', [el]),
+      main: T('魚・大豆製品・脂身の少ない肉を中心に選びます。', [el]),
+      side: T('野菜・きのこ・海藻の副菜と汁物で、水分も補います。', [id(veg)]),
+      weekly: ['副菜を一品足す', '主食・主菜・副菜をそろえる', '大豆製品を取り入れる', '続けやすい献立を選ぶ'].map((x) => T(x, [el])),
+      foodChoices: [['主食', '大麦やオート麦を組み合わせます。'], ['主菜', '魚と大豆製品を交互に選びます。'], ['副菜', '野菜・海藻・きのこを組み合わせます。'], ['飲み物', '水やお茶をこまめに取ります。'], ['調理法', 'だしや香辛料を使い、味付けを控えめにします。']]
+        .map(([c, t]) => ({ category: T(c, [el]), text: T(t, [el]) })),
+      menus: [['和定食', '焼き魚の和定食', '魚と青菜、根菜、みそ汁をそろえた献立です。'], ['和定食', '鶏肉と根菜の和定食', '鶏肉に大根やキャベツを合わせます。'], ['洋定食', '魚とサラダの洋定食', '白身魚に生野菜を添えた一皿です。'], ['丼物', '魚と野菜の丼', '魚と青菜を合わせた丼です。'], ['麺類', '鶏肉と野菜のうどん', '鶏肉と白菜、ねぎをだしで仕上げます。'], ['中華', '豆腐と野菜の炒め物', '豆腐と青菜、きのこを炒めます。'], ['サラダ', '海藻と野菜のサラダ', 'わかめと生野菜を酢で和えます。'], ['汁物', '豆と野菜のスープ', '大豆とトマト、キャベツを煮込みます。'], ['豆料理', '豆とひじきの副菜', '大豆とひじき、れんこんをだしで煮ます。'], ['軽食', '卵と野菜のサンドイッチ', '卵ときゅうり、トマトをはさみます。']]
+        .map(([c, n, d]) => ({ category: T(c, [el]), name: T(n, [el]), description: T(d, [el]) })),
+      fourWeek: ['今の食習慣を土台に、副菜を一品足すことから始めます。', '主食・主菜・副菜がそろったメニューを選びます。', '大豆製品や異なる種類の野菜を取り入れます。', '続けやすかった献立と習慣を振り返って選びます。'].map((x) => T(x, [el])),
+      convenience: ['主食だけで済ませず、サラダや豆の惣菜を一品加えます。', '定食を選び、丼や麺のときは小鉢を足します。'].map((x) => T(x, [el])),
+    },
+    findings: att.length ? [{ area: T('今回の健診で確かめたい値', att.map((f) => f.fact_id)), factIds: att.map((f) => f.fact_id),
+      explanation: T(`${jp(ck)}の健診で、${att.map((f) => f.item).join('・')}が検査票の基準範囲から外れていました。`, att.map((f) => f.fact_id)),
+      nextAction: T('結果票を持参し、経過の確認について医師に相談します。', att.map((f) => f.fact_id)) }] : [],
+    aiPrediction: ai.length ? { commentary: T(`${jp(ai[0].test_date)}のAI疾病予測では、${ai[0].item}の10年発症率が${ai[0].value}%で最も高く示されています。`, [ai[0].fact_id]) } : null,
+    genetic: gn.length ? { commentary: T(`${jp(gn[0].test_date)}の遺伝子検査では、${gn[0].item}の倍率が${gn[0].value}倍と示されています。`, [gn[0].fact_id]) } : null,
+    trends: { commentary: input.trends.slice(0, 2).map((t) => T(`${t.item}は${t.points.length}回分の記録を日付順に並べています。`, t.points.map((x) => x.fact_id))) },
+    exercise: {
+      lead: T('今の歩く習慣を評価し、続けやすい形で記録します。', [id(walk)]),
+      good: walk.map((f) => T(`${f.item}：${f.value}`, [f.fact_id])),
+      improve: [T('座りっぱなしの時間を区切ります。', [id(walk)])],
+      activities: [['有酸素運動', 'ウォーキング', '会話できるくらいの速さで歩きます。'], ['有酸素運動', '速歩', '体調に合わせて少しずつ速さを上げます。'], ['筋力を保つ運動', '椅子からの立ち座り', '安定した椅子でゆっくり行います。'], ['筋力を保つ運動', 'かかと上げ', '支えにつかまって行います。'], ['日常活動', '家事で体を動かす', 'できる家事から取り入れます。'], ['日常活動', '短いストレッチ', '反動をつけずにゆっくり伸ばします。']]
+        .map(([g, n, d]) => ({ group: T(g, [id(walk)]), name: T(n, [id(walk)]), description: T(d, [id(walk)]) })),
+    },
+    sleep: {
+      lead: T('睡眠の質の良さを生かしつつ、時間を記録します。', [id(sleep)]),
+      keep: sleep.filter((f) => /質/.test(f.item)).map((f) => T(`${f.item}：${f.value}`, [f.fact_id])),
+      improve: sleep.filter((f) => /時間/.test(f.item)).map((f) => T(`${f.item}（${f.value}）を記録して振り返ります。`, [f.fact_id])),
+    },
+    alcoholSmoking: {
+      commentary: T(`問診では飲酒は「${alc[0]?.value ?? ''}」、喫煙は「${smk[0]?.value ?? ''}」と回答されています。`, [id(alc), id(smk)]),
+      actions: ['飲んだ日と飲まなかった日を記録する', '飲む量を共通の単位で記録する', '受動喫煙を避ける'].map((x) => T(x, [id(alc)])),
+    },
+    healthManagement: {
+      records: ['体重と血圧を同じ条件で記録する', '検査値の測定日を区別して控える'].map((x) => T(x, [id(cur)])),
+      nutrition: ['大麦・豆・海藻などを意識して取り入れる', '一日の飲水量を記録する'].map((x) => T(x, [el])),
+      bring: [T(`${jp(ck)}の健診結果票`, [id(cur)]), T('食事・運動・飲酒・睡眠の記録', [el])],
+    },
+    checkSheets: {
+      diet: ['主食・主菜・副菜をそろえた', '魚を選んだ', '大豆製品を取り入れた', '野菜・海藻を取り入れた', '食事を記録した'].map((x) => T(x, [id(veg)])),
+      exercise: ['ウォーキング', '速歩', '椅子からの立ち座り', 'かかと上げ', '短いストレッチ'].map((x) => T(x, [id(walk)])),
+      lifestyle: ['就寝時刻を記録', '起床時刻を記録', '飲酒した日と量を記録', '飲まない日を記録', '血圧・体重を記録'].map((x) => T(x, [id(sleep), id(alc)])),
+    },
+    review: {
+      reflection: ['続けられた回数を確かめる', '難しかった行動の理由を確かめる'].map((x) => T(x, [el])),
+      nextChecks: att.slice(0, 2).map((f) => T(`${f.item}の次回の値`, [f.fact_id])),
+      dateNotes: [cur[0] && T(`健診の値は${jp(cur[0].test_date)}の検査結果です。`, [cur[0].fact_id]), sleep[0] && T(`生活習慣は${jp(sleep[0].test_date)}の回答です。`, [sleep[0].fact_id])].filter(Boolean),
+    },
+  };
+  if (opt.unknown) m.summary.lead.evidence_ids = ['zz-999'];
+  return m;
+}
+
+/** モードつきスタブ。`calls` で呼ばれた用途を数える。 */
+export function stubTransport(mode: StubMode = 'ok'): LlmTransport & { calls: string[] } {
+  const calls: string[] = [];
+  let audits = 0;
+  return {
+    model: `stub:${mode}`,
+    calls,
+    async generate(_system: string, user: string) {
+      const u = JSON.parse(user) as { task: string; input: In };
+      calls.push(u.task);
+      if (mode === 'no_response') throw new Error('timeout (stub)');
+      if (mode === 'unparsable') return 'not json';
+      if (u.task === 'audit') {
+        audits++;
+        if (mode === 'audit_unavailable') throw new Error('503 (stub)');
+        if (mode === 'audit_flags' || (mode === 'audit_once' && audits === 1)) {
+          return JSON.stringify({ issues: [{ path: 'summary.lead', code: 'contradiction', message: '（スタブ）監査で矛盾を指摘' }] });
+        }
+        return JSON.stringify({ issues: [] });
+      }
+      const revise = u.task === 'revise';
+      return JSON.stringify(stubManuscript(u.input, {
+        fabricate: mode === 'fabricate_always' || (mode === 'fabricate_then_fix' && !revise),
+        missing: mode === 'missing_chapter',
+        unknown: mode === 'unknown_evidence',
+        mismatch: mode === 'semantic_mismatch',
+      }));
+    },
+  };
+}

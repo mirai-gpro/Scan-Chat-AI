@@ -1,0 +1,316 @@
+/**
+ * ReportV2Document → A4 縦 HTML。**決定論。文章は書かない。**
+ *
+ * 紙面に出る文字は 4 種類だけ (発注者指示 2026-12-05「V2 文章生成は LLM 専任」):
+ *   1. LLM 原稿 (`doc.manuscript`) の文章 … エスケープして**そのまま**差す (切らない・足さない・直さない)
+ *   2. 事実 (`doc.facts`) の項目名・値・単位・基準値・日付 … プログラムが確定したもの
+ *   3. 固定の画面ラベル (`labels.ts`) … 見出し・欄名だけ
+ *   4. 承認待ちの注意書き (`notices.ts`) … 全顧客共通の読み方・免責。**助言の代わりに使わない**
+ * このファイルには日本語の文字列リテラルを置かない (`verify:report-v2` が検査する)。
+ *
+ * - 状態が `generation_failed` の文書は描かない (呼び出し側が止める。ここでも例外にする)。
+ * - `needs_review` とスタブ原稿は、管理者プレビュー用の帯を全ページに出す (公開不可)。
+ * - 章の順は 2026-12-05 の見本 (21 ページ) に合わせる。**材料が無い章は出さない**。
+ * - 顧客の紙面に S3 / JSON / Elith / UID / モデル名 / 監査情報を出さない。
+ *
+ * 【未了】見本 HTML ソース (CSS・写真) は未受領。色・余白は見本 PDF の目視トレース。
+ */
+import { fmtNum, outOfRange, refLabel, valueWithUnit } from './compose';
+import { L, WEEKDAYS, jpDate } from './labels';
+import { NOTICES, PREVIEW_BANNERS } from './notices';
+import type { EvidenceText, Fact, ReportV2Document } from './types';
+
+export interface RenderAssets {
+  wellfortLogo?: string;
+  welltectLogo?: string;
+  photos?: Partial<Record<'diet' | 'exercise' | 'sleep' | 'alcohol' | 'checkup' | 'food', string>>;
+}
+
+const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
+const attr = (s: string) => esc(s);
+const slashDate = (iso: string) => iso.replace(/-/g, '/');
+const dotDate = (iso: string | null) => (iso ? iso.replace(/-/g, '.') : '');
+
+/** LLM の文章 1 つ。空なら何も出さない (代わりの文を作らない)。 */
+const tx = (t: EvidenceText | null | undefined) => (t && t.text ? esc(t.text) : '');
+const ul = (ts: EvidenceText[], tone: 'good' | 'warn') => {
+  const xs = ts.filter((t) => t.text);
+  return xs.length ? `<ul class="dots ${tone}">${xs.map((t) => `<li>${esc(t.text)}</li>`).join('')}</ul>` : '';
+};
+const card = (title: string, inner: string) => (inner ? `<div class="card"><h3>${esc(title)}</h3>${inner}</div>` : '');
+const para = (t: EvidenceText | null | undefined) => (tx(t) ? `<p>${tx(t)}</p>` : '');
+const note = (s: string, tone: '' | 'warm' = '') => `<div class="note ${tone}">${esc(s)}</div>`;
+
+function bars(rows: { label: string; value: number; display: string; sub: string }[]) {
+  const max = Math.max(...rows.map((r) => r.value), 0) || 1;
+  return `<div class="card bars">${rows.map((r) => `
+    <div class="bar-row"><span class="bl">${esc(r.label)}</span>
+      <span class="track"><span class="fill" style="width:${Math.max(2, Math.round((r.value / max) * 100))}%"></span></span>
+      <span class="bv">${esc(r.display)}</span></div>
+    <div class="bar-sub">${esc(r.sub)}</div>`).join('')}</div>`;
+}
+
+function checkTable(items: EvidenceText[]) {
+  return `<table class="check"><thead><tr><th>${esc(L.actionItem)}</th>${WEEKDAYS.map((d) => `<th>${d}</th>`).join('')}</tr></thead>
+<tbody>${items.filter((i) => i.text).map((i) => `<tr><td>${esc(i.text)}</td>${WEEKDAYS.map(() => '<td><span class="box"></span></td>').join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {}): string {
+  if (doc.generation.status === 'generation_failed') throw new Error('generation_failed: no manuscript to render');
+  const m = doc.manuscript;
+  const facts = new Map(doc.facts.map((f) => [f.factId, f]));
+  const F = (id: string | null | undefined) => (id ? facts.get(id) : undefined);
+  const pages: string[] = [];
+  const p = assets.photos ?? {};
+  const pd = doc.patientDisplay;
+  const banners = [
+    (doc.generation.model ?? '').startsWith('stub') ? PREVIEW_BANNERS.stub : '',
+    doc.generation.status === 'needs_review' ? PREVIEW_BANNERS.needsReview : '',
+  ].filter(Boolean);
+  const bannerHtml = banners.map((b) => `<div class="preview-banner">${esc(b)}</div>`).join('');
+
+  const header = () => `${bannerHtml}<header class="ph">
+  <div class="logos">${assets.wellfortLogo ? `<img src="${attr(assets.wellfortLogo)}" alt="Wellfort" class="lg1">` : '<b>Wellfort</b>'}${assets.welltectLogo ? `<img src="${attr(assets.welltectLogo)}" alt="welltect" class="lg2">` : ''}</div>
+  <div class="ph-r"><b>${esc(L.reportTitle)}</b>${pd.checkupDate ? `<span>${esc(L.checkupDate)}${esc(jpDate(pd.checkupDate))}</span>` : ''}</div>
+</header>`;
+  const page = (eyebrow: string, title: string, lead: EvidenceText | null, body: string, photo?: string) => `<section class="page">${header()}
+  <p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${tx(lead) ? `<p class="lead">${tx(lead)}</p>` : ''}
+  ${photo ? `<div class="photo" style="background-image:url('${attr(photo)}')"></div>` : ''}
+  ${body}
+</section>`;
+
+  // ── 1 表紙 + 5 つの行動 ──
+  const acts = m.actions.filter((a) => a.title.text);
+  const actionCards = acts.map((ac, i) => `
+    <div class="act ${i === 4 ? 'wide' : ''}">${p[ac.theme] ? `<div class="act-photo" style="background-image:url('${attr(p[ac.theme]!)}')"></div>` : ''}
+      <div class="act-b"><span class="num">${['I', 'II', 'III', 'IV', 'V'][i] ?? i + 1}</span>
+      <h3>${tx(ac.title)}</h3>${para(ac.description)}${tx(ac.tracking) ? `<p class="track">${esc(L.tracking)}${tx(ac.tracking)}</p>` : ''}</div></div>`).join('');
+  pages.push(`<section class="page cover">${bannerHtml}
+  <div class="cover-top"><div class="logos">${assets.wellfortLogo ? `<img src="${attr(assets.wellfortLogo)}" alt="Wellfort" class="lg1 big">` : '<b>Wellfort</b>'}${assets.welltectLogo ? `<img src="${attr(assets.welltectLogo)}" alt="welltect" class="lg2">` : ''}</div><span class="brandline">${esc(L.brandline)}</span></div>
+  <h1 class="ttl">${esc(L.reportTitle)}</h1><p class="sub">${esc(L.poweredBy)}</p>
+  <p class="name">${esc(pd.name)}${esc(L.honorific)}</p><p class="sub2">${esc(L.subtitle)}</p>
+  ${pd.wellnessAge != null ? `<div class="band"><span>${esc(L.wellnessAge)}</span><b>${esc(fmtNum(pd.wellnessAge))}</b><span>${esc(L.years)}</span>
+    <div class="band-r">${pd.age != null ? `${esc(L.realAge)} ${esc(pd.age)}${esc(L.years)}（${esc(jpDate(pd.wellnessAgeTestDate))}${esc(L.atTest)}）<br>` : ''}${esc(L.testDate)}${esc(jpDate(pd.wellnessAgeTestDate))}</div></div>` : ''}
+  ${acts.length ? `<p class="eyebrow">${esc(L.actionsEyebrow)}</p><h2 class="big">${esc(L.actionsHead)} <em>${acts.length}</em> ${esc(L.actionsTail)}</h2>
+  <div class="acts">${actionCards}</div>` : ''}
+  <p class="fine">${esc(NOTICES.cover)}</p>
+</section>`);
+
+  // ── 2 食事アドバイス要約 ──
+  pages.push(page(L.dietEyebrow, L.dietTitle, m.diet.lead,
+    `<div class="g2">${card(L.dietFocus, ul(m.diet.focus, 'warn'))}${card(L.dietGood, ul(m.diet.good, 'good'))}</div>
+    <h2>${esc(L.foodHead)}</h2><div class="g3">${card(L.staple, para(m.diet.staple))}${card(L.main, para(m.diet.main))}${card(L.side, para(m.diet.side))}</div>
+    ${m.diet.weekly.some((w) => w.text) ? `<h2>${esc(L.monthPlan)}</h2><div class="g2 weeks">${m.diet.weekly.map((w, i) => (w.text ? `<div class="wk"><b>${esc(L.week)} ${i + 1}</b><span>${tx(w)}</span></div>` : '')).join('')}</div>` : ''}
+    ${note(NOTICES.diet)}`, p.diet));
+
+  // ── 3 今回の結果のポイント ──
+  const citedLab = (ts: EvidenceText[]) => ts.flatMap((t) => t.evidenceIds).map((id) => F(id)).filter((f): f is Fact => !!f && f.domain === 'lab');
+  const tileFacts = [...new Map([...citedLab(m.summary.improvements), ...citedLab(m.summary.strengths)].map((f) => [f.factId, f])).values()].slice(0, 4);
+  const tiles = tileFacts.map((f) => {
+    const r = outOfRange(f);
+    return `<div class="tile ${r === 'in' ? 'ok' : 'chk'}"><span>${esc(f.name)}</span><b>${esc(typeof f.value === 'number' ? fmtNum(f.value) : f.value)}</b><small>${esc(f.unit ?? '')}${f.unit && refLabel(f) ? ' ／ ' : ''}${esc(refLabel(f))}</small></div>`;
+  }).join('');
+  pages.push(page(L.summaryEyebrow, L.summaryTitle, m.summary.lead,
+    `${tiles ? `<div class="tiles">${tiles}</div>` : ''}
+    <div class="g2">${card(L.strengths, ul(m.summary.strengths, 'good'))}${card(L.improvements, ul(m.summary.improvements, 'warn'))}</div>
+    ${tx(m.summary.priority) ? `<div class="note strong"><b>${esc(L.priority)}</b>${tx(m.summary.priority)}</div>` : ''}`));
+
+  // ── 4 AI 疾病予測 ──
+  const ai = doc.aiPredictions.slice(0, 5).map((x) => F(x.tenYearFactId)).filter((f): f is Fact => !!f);
+  if (ai.length && m.aiPrediction) {
+    pages.push(page(`${L.aiEyebrow} · ${dotDate(doc.aiPredictionDate)}`, L.aiTitle, null,
+      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.aiPrediction)}</p>`)}${card(L.thisTime, para(m.aiPrediction.commentary))}</div>
+      <h2>${esc(L.aiTop)}${ai.length}${esc(L.items)}</h2>
+      ${bars(ai.map((f) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}%`,
+        sub: `${L.fiveYear} ${f.attrs?.five_year ?? '—'} ／ ${L.relRisk} ${f.attrs?.relative_risk ?? '—'}${L.times}` })))}
+      ${note(NOTICES.aiRanking)}`));
+  }
+
+  // ── 5 遺伝子 ──
+  const gn = doc.geneticRisks.slice(0, 5).map((x) => ({ x, f: F(x.ratioFactId) })).filter((y): y is { x: typeof doc.geneticRisks[number]; f: Fact } => !!y.f);
+  const gHeld = doc.audit.reviewFlags.some((r) => r.code === 'genetic_duplicate_conflict');
+  if (gn.length && m.genetic) {
+    pages.push(page(`${L.geneticEyebrow} · ${dotDate(doc.geneticTestDate)}`, L.geneticTitle, null,
+      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.genetic)}</p>`)}${card(L.thisTime, para(m.genetic.commentary))}</div>
+      <h2>${esc(L.geneticTop)}${gn.length}${esc(L.count)}</h2>
+      ${bars(gn.map(({ x, f }) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}${L.times}`,
+        sub: [x.category ? `${L.category}${x.category}` : '', x.incidence ? `${L.incidence} ${x.incidence}` : ''].filter(Boolean).join(' ／ ') })))}
+      ${gHeld ? note(NOTICES.geneticHeld, 'warm') : ''}
+      ${note(NOTICES.geneticRanking)}`));
+  }
+
+  // ── 6 気になる数値と次の行動 ──
+  const finds = m.findings.filter((c) => c.area.text);
+  if (finds.length) {
+    const cards = finds.map((c) => {
+      const fs = c.factIds.map((id) => F(id)).filter((f): f is Fact => !!f);
+      return `<div class="card find"><span class="badge">${esc(L.check)}</span><h3>${tx(c.area)}</h3>
+        <p class="fv">${esc(fs.map((f) => `${f.name} ${valueWithUnit(f)}`).join('、'))}</p>
+        <p class="muted">${esc(fs.map((f) => refLabel(f)).filter(Boolean).join('／'))}</p>
+        ${para(c.explanation)}${tx(c.nextAction) ? `<p class="next">${tx(c.nextAction)}</p>` : ''}</div>`;
+    }).join('');
+    pages.push(page(L.findingsEyebrow, L.findingsTitle, null, `<div class="g2">${cards}</div>${note(NOTICES.findings)}`));
+  }
+
+  // ── 7 推移 ──
+  const series = doc.trends.filter((t) => t.kind === 'BloodTestData').slice(0, 4);
+  if (series.length) {
+    const box = series.map((s) => {
+      const max = Math.max(...s.points.map((x) => x.value)) || 1;
+      return card(`${L.bloodTest}${s.name}（${L.pastTimes}${s.points.length}${L.times2}）`, `<div class="trend">${s.points.map((x) => `
+        <div class="tr"><span>${esc(slashDate(x.date))}</span><span class="track sm"><span class="fill" style="width:${Math.round((x.value / max) * 100)}%"></span></span><b>${esc(fmtNum(x.value))} ${esc(s.unit)}</b></div>`).join('')}</div>`);
+    }).join('');
+    pages.push(page(L.trendEyebrow, L.trendTitle, null,
+      `<div class="g2">${box}</div>${card(L.howToCompare, ul(m.trends.commentary, 'good'))}${note(NOTICES.trend)}`));
+  }
+
+  // ── 8 食材の選び方 ──
+  const fc = m.diet.foodChoices.filter((r) => r.text.text);
+  pages.push(page(L.foodEyebrow, L.foodTitle, null,
+    `${fc.length ? `<div class="rows">${fc.map((r, i) => `<div class="row"><span class="rn">${String(i + 1).padStart(2, '0')}</span><b>${tx(r.category)}</b><span>${tx(r.text)}</span></div>`).join('')}</div>` : ''}
+    ${note(NOTICES.diet)}`, p.food));
+
+  // ── 9-10 メニュー例 (LLM が書いた件数だけ。固定の献立は使わない) ──
+  const menus = m.diet.menus.filter((x) => x.name.text);
+  const half = Math.ceil(menus.length / 2);
+  [menus.slice(0, half), menus.slice(half)].filter((ms) => ms.length).forEach((ms, i, arr) => {
+    pages.push(page(`${L.menuEyebrow} · ${menus.length}`, arr.length > 1 ? `${L.menuTitle} ${i + 1}/${arr.length}` : L.menuTitle, null,
+      `<div class="menus">${ms.map((x) => `<div class="menu"><span class="cat">${tx(x.category)}</span><div><b>${tx(x.name)}</b>${para(x.description)}</div></div>`).join('')}</div>`));
+  });
+
+  // ── 11 4 週間 ──
+  pages.push(page(L.fourEyebrow, L.fourTitle, null,
+    `${m.diet.fourWeek.map((w, i) => (w.text ? `<div class="w4"><span>W${i + 1}</span><div><b>${esc(L.weekN)}${i + 1}${esc(L.weekS)}</b><p>${tx(w)}</p></div></div>` : '')).join('')}
+    ${card(L.convenience, ul(m.diet.convenience, 'good'))}`));
+
+  // ── 12-13 運動 ──
+  const activities = m.exercise.activities.filter((a) => a.name.text);
+  const groups = [...new Set(activities.map((a) => a.group.text))];
+  pages.push(page(L.exEyebrow, L.exTitle, m.exercise.lead,
+    `<div class="g2">${card(L.exGood, ul(m.exercise.good, 'good'))}${card(L.exImprove, ul(m.exercise.improve, 'warn'))}</div>
+    ${groups.map((g) => `<div class="strip"><b>${esc(g)}</b><span>${esc(activities.filter((a) => a.group.text === g).map((a) => a.name.text).join('／'))}</span></div>`).join('')}
+    ${note(NOTICES.exercise)}`, p.exercise));
+  if (activities.length) {
+    pages.push(page(L.exEyebrow2, L.exTitle2, null,
+      `<div class="g2">${activities.map((a) => `<div class="card ex"><span class="box r"></span><h3>${tx(a.name)}</h3>${para(a.description)}</div>`).join('')}</div>`));
+  }
+
+  // ── 14 睡眠 ──
+  const sleepFacts = doc.lifestyle.filter((l) => /\u7761\u7720|\u7720|\u30b9\u30c8\u30ec\u30b9/.test(l.question));
+  pages.push(page(L.sleepEyebrow, L.sleepTitle, m.sleep.lead,
+    `${sleepFacts.length ? `<div class="tiles">${sleepFacts.slice(0, 3).map((l) => `<div class="tile ok"><span>${esc(l.question)}</span><b class="sm">${esc(l.answer)}</b><small>${esc(jpDate(doc.lifestyleDate))}${esc(L.questionnaire)}</small></div>`).join('')}</div>` : ''}
+    <div class="g2">${card(L.sleepKeep, ul(m.sleep.keep, 'good'))}${card(L.sleepImprove, ul(m.sleep.improve, 'warn'))}</div>
+    ${note(NOTICES.lifestyleSelfReport)}`, p.sleep));
+
+  // ── 15 飲酒・喫煙 ──
+  const qa = (re: RegExp) => doc.lifestyle.filter((l) => re.test(l.question)).map((l) => `<li>${esc(l.question)}：${esc(l.answer)}</li>`).join('');
+  const alc = qa(/\u98f2\u9152|\u304a\u9152|\u30a2\u30eb\u30b3\u30fc\u30eb|\u9152/);
+  const smk = qa(/\u55ab\u7159|\u305f\u3070\u3053|\u30bf\u30d0\u30b3/);
+  pages.push(page(L.alcEyebrow, L.alcTitle, m.alcoholSmoking.commentary,
+    `<div class="g2">${alc ? card(L.alcRecord, `<ul class="dots warn">${alc}</ul>`) : ''}${smk ? card(L.smkRecord, `<ul class="dots good">${smk}</ul>`) : ''}</div>
+    ${m.alcoholSmoking.actions.some((a) => a.text) ? `<h2>${esc(L.alcActions)}</h2><div class="g2 checks">${m.alcoholSmoking.actions.filter((a) => a.text).map((a) => `<div class="ck"><span class="box"></span>${tx(a)}</div>`).join('')}</div>` : ''}`, p.alcohol));
+
+  // ── 16 医療相談・健康管理 ──
+  const labActs = finds.filter((c) => c.nextAction.text);
+  pages.push(page(L.hmEyebrow, L.hmTitle, null,
+    `<div class="g2">${card(L.hmRecords, ul(m.healthManagement.records, 'good'))}${card(L.hmNutrition, ul(m.healthManagement.nutrition, 'good'))}</div>
+    ${labActs.length ? `<h2>${esc(L.hmLabActions)}</h2><div class="rows">${labActs.map((c) => `<div class="row"><b class="teal">${tx(c.area)}</b><span>${tx(c.nextAction)}</span></div>`).join('')}</div>` : ''}
+    ${m.healthManagement.bring.some((x) => x.text) ? `<h2>${esc(L.hmBring)}</h2><div class="g2 checks">${m.healthManagement.bring.filter((x) => x.text).map((x) => `<div class="ck"><span class="box"></span>${tx(x)}</div>`).join('')}</div>` : ''}
+    ${note(NOTICES.healthManagement)}`));
+
+  // ── 17-19 チェックシート (空欄固定・項目は LLM) ──
+  ([[L.sheetDiet, m.checkSheets.diet], [L.sheetExercise, m.checkSheets.exercise], [L.sheetLife, m.checkSheets.lifestyle]] as const)
+    .forEach(([title, items]) => {
+      if (!items.some((i) => i.text)) return;
+      pages.push(page(L.sheetEyebrow, title, null,
+        `${checkTable([...items])}<div class="card memo"><h3>${esc(L.memo)}</h3><div class="lines"></div></div>${note(NOTICES.checksheet)}`));
+    });
+
+  // ── 20 振り返り ──
+  pages.push(page(L.reviewEyebrow, L.reviewTitle, null,
+    `<div class="g2">${card(L.reflection, ul(m.review.reflection, 'good'))}${card(L.nextChecks, ul(m.review.nextChecks, 'good'))}</div>
+    <div class="g2"><div class="card"><h3>${esc(L.kept)}</h3><div class="lines"></div></div><div class="card"><h3>${esc(L.nextMonth)}</h3><div class="lines"></div></div></div>
+    ${m.review.dateNotes.some((x) => x.text) ? `<h2>${esc(L.dateNotes)}</h2><ol class="nlist">${m.review.dateNotes.filter((x) => x.text).map((n) => `<li>${tx(n)}</li>`).join('')}</ol>` : ''}
+    ${doc.draft ? note(NOTICES.usage, 'warm') : ''}${note(NOTICES.disclaimer)}`));
+
+  // ── 21 参考資料 ──
+  if (doc.references.length) {
+    pages.push(`<section class="page">${header()}<h1>${esc(L.references)}</h1>
+      <ol class="refs">${doc.references.map((r) => `<li>${r.url && /^https?:\/\//.test(r.url) ? `<a href="${attr(r.url)}">${esc(r.title)}</a>` : esc(r.title)}</li>`).join('')}</ol></section>`);
+  }
+
+  const footer = `${L.footer}${doc.draft ? L.footerDraft : ''}`;
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(L.reportTitle)}</title>
+<style>${CSS.replace('__FOOTER__', footer.replace(/["\\]/g, ''))}</style></head><body>${pages.join('\n')}</body></html>`;
+}
+
+
+const CSS = `
+@page { size: A4; margin: 14mm 12mm 14mm; background: #f5f3ee;
+  @bottom-left { content: "__FOOTER__"; font-size: 7.5pt; color: #8a8f8f; }
+  @bottom-right { content: counter(page, decimal-leading-zero) " / " counter(pages, decimal-leading-zero); font-size: 7.5pt; color: #8a8f8f; } }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; background: #f5f3ee; color: #1d2b33; font-family: "BIZ UDGothic","Hiragino Sans","Noto Sans CJK JP","Noto Sans JP",sans-serif; font-size: 9.5pt; line-height: 1.6; }
+.page { break-after: page; padding: 0 2mm; }
+.page:last-child { break-after: auto; }
+h1, h2, .ttl, .big { font-family: "Noto Serif CJK JP","Noto Serif JP","Hiragino Mincho ProN","Yu Mincho",serif; color: #12303d; }
+h1 { font-size: 22pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0 2.5mm; } h3 { font-size: 10.5pt; margin: 0 0 2mm; padding-bottom: 2mm; border-bottom: 1px solid #e6e3dc; }
+.ph { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid #ddd8ce; padding-bottom: 3mm; margin-bottom: 5mm; }
+.ph-r { text-align: right; } .ph-r b { display: block; font-size: 10.5pt; } .ph-r span { font-size: 7.5pt; color: #7d8585; }
+.logos { display: flex; align-items: flex-end; gap: 6mm; } .lg1 { height: 13mm; } .lg1.big { height: 16mm; } .lg2 { height: 7mm; }
+.eyebrow { color: #a8835a; letter-spacing: .12em; font-size: 7.5pt; font-weight: 700; margin: 4mm 0 0; }
+.lead { color: #5d6668; margin: 0 0 4mm; }
+.card { background: #fff; border: 1px solid #e3dfd6; border-radius: 12px; padding: 4mm 4.5mm; break-inside: avoid; }
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; margin-bottom: 3.5mm; } .g3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 3mm; }
+.dots { list-style: none; padding: 0; margin: 0; } .dots li { position: relative; padding-left: 4.5mm; margin: 1.5mm 0; }
+.dots li::before { content: ""; position: absolute; left: 0; top: 1.9mm; width: 2.2mm; height: 2.2mm; border-radius: 50%; background: #2a7c80; }
+.dots.warn li::before { background: #a8835a; }
+.note { background: #eef2f1; border-left: 3px solid #2a7c80; border-radius: 0 8px 8px 0; padding: 3mm 4mm; color: #4f5a5c; font-size: 8.5pt; margin: 3.5mm 0; break-inside: avoid; }
+.note.warm { background: #fbf4ea; border-left-color: #a8835a; } .note.strong { font-size: 9.5pt; color: #1d2b33; }
+.muted { color: #7d8585; font-size: 8.5pt; } .fine { color: #7d8585; font-size: 7.5pt; margin-top: 4mm; }
+.photo { height: 26mm; border-radius: 10px; background-size: cover; background-position: center; margin: 0 0 4mm 40%; }
+.cover-top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid #ddd8ce; padding-bottom: 3mm; }
+.brandline { color: #2a7c80; letter-spacing: .1em; font-size: 8pt; font-weight: 700; }
+.ttl { font-size: 24pt; margin: 4mm 0 0; } .sub { color: #2a7c80; font-size: 7.5pt; margin: 0; letter-spacing: .05em; }
+.name { font-weight: 700; font-size: 12pt; margin: 4mm 0 0; } .sub2 { color: #7d8585; font-size: 8pt; margin: 0 0 4mm; border-bottom: 1px solid #ddd8ce; padding-bottom: 4mm; }
+.band { display: flex; align-items: baseline; gap: 3mm; background: linear-gradient(100deg,#12303d,#2a7c80); color: #fff; border-radius: 14px; padding: 6mm 7mm; }
+.band b { font-size: 30pt; font-family: "Noto Serif CJK JP",serif; } .band-r { margin-left: auto; text-align: right; font-size: 8pt; }
+.big { font-size: 22pt; margin: 1mm 0 2mm; } .big em { font-style: normal; color: #a8835a; font-size: 30pt; }
+.acts { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; }
+.act { display: flex; background: #fff; border: 1px solid #e3dfd6; border-radius: 12px; overflow: hidden; min-height: 30mm; break-inside: avoid; } .act.wide { grid-column: 1 / -1; }
+.act-photo { width: 28mm; background-size: cover; background-position: center; flex: none; }
+.act-b { padding: 4mm; position: relative; } .act-b h3 { border: 0; padding: 0; margin: 0 0 1.5mm 10mm; } .act-b p { margin: 0 0 1.5mm; font-size: 8.5pt; }
+.num { position: absolute; left: 3mm; top: 3mm; width: 8mm; height: 8mm; border-radius: 50%; background: #2a7c80; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 7pt; font-family: serif; }
+.track { display: block; } .act-b .track, p.track { color: #2a7c80; font-weight: 700; border-top: 1px solid #ece9e2; padding-top: 1.5mm; }
+.tiles { display: grid; grid-template-columns: repeat(4,1fr); gap: 3mm; margin-bottom: 4mm; }
+.tile { background: #fff; border: 1px solid #e3dfd6; border-top: 3px solid #a8835a; border-radius: 10px; padding: 3mm; } .tile.ok { border-top-color: #2a7c80; }
+.tile span { display: block; font-size: 8pt; color: #5d6668; } .tile b { font-size: 18pt; font-family: "Noto Serif CJK JP",serif; } .tile b.sm { font-size: 13pt; } .tile small { display: block; color: #7d8585; font-size: 7.5pt; }
+.bars { padding: 5mm; } .bar-row { display: grid; grid-template-columns: 30mm 1fr 18mm; align-items: center; gap: 3mm; }
+.bl { font-weight: 700; font-size: 9pt; } .bv { text-align: right; font-weight: 700; }
+span.track { height: 5mm; background: #e4ecea; border-radius: 6px; overflow: hidden; } span.track.sm { height: 4mm; }
+.fill { display: block; height: 100%; background: linear-gradient(90deg,#2a7c80,#a8835a); border-radius: 6px; }
+.bar-sub { margin: 1mm 0 3mm 33mm; font-size: 7.5pt; color: #7d8585; }
+.find { position: relative; } .badge { position: absolute; right: 4mm; top: 4mm; background: #a8835a; color: #fff; border-radius: 10px; padding: .5mm 3mm; font-size: 7.5pt; }
+.fv { font-weight: 700; font-size: 10.5pt; margin: 0; } .next { background: #eef2f1; border-radius: 6px; padding: 2mm 3mm; margin: 2mm 0 0; font-size: 8.5pt; }
+.trend .tr { display: grid; grid-template-columns: 20mm 1fr 22mm; gap: 2mm; align-items: center; margin: 2mm 0; } .trend b { text-align: right; }
+.rows .row { display: grid; grid-template-columns: 10mm 22mm 1fr; gap: 3mm; background: #fff; border: 1px solid #e3dfd6; border-radius: 8px; padding: 2.2mm 3mm; margin-bottom: 1.6mm; }
+.rows .row:has(> b.teal:first-child) { grid-template-columns: 22mm 1fr; }
+.rn { color: #a8835a; font-weight: 700; } .teal { color: #2a7c80; }
+.menus .menu { display: grid; grid-template-columns: 28mm 1fr; background: #fff; border: 1px solid #e3dfd6; border-radius: 10px; padding: 3mm 4mm; margin-bottom: 2.2mm; break-inside: avoid; }
+.menu .cat { color: #2a7c80; font-weight: 700; font-size: 8pt; } .menu p { margin: .8mm 0 0; font-size: 8.5pt; }
+.w4 { display: grid; grid-template-columns: 18mm 1fr; background: #fff; border: 1px solid #e3dfd6; border-radius: 10px; overflow: hidden; margin-bottom: 3mm; }
+.w4 > span { background: #e6f0ef; color: #2a7c80; font-weight: 700; font-size: 13pt; display: flex; align-items: center; justify-content: center; } .w4 div { padding: 3mm 4mm; } .w4 p { margin: 1mm 0 0; }
+.weeks .wk { background: #fff; border-left: 3px solid #a8835a; border-radius: 6px; padding: 2.5mm 4mm; } .wk b { display: block; color: #2a7c80; }
+.strip { background: #fff; border-left: 3px solid #2a7c80; padding: 2.5mm 4mm; margin-bottom: 2mm; } .strip b { display: block; }
+.ex { position: relative; } .ex p { font-size: 8.5pt; margin: 0; } .ex h3 { border: 0; }
+.box { display: inline-block; width: 3.6mm; height: 3.6mm; border: 1px solid #9aa3a3; border-radius: 2px; vertical-align: middle; } .box.r { position: absolute; right: 4mm; top: 4mm; }
+.checks .ck { background: #fff; border: 1px solid #e3dfd6; border-radius: 8px; padding: 2.5mm 3mm; } .ck .box { margin-right: 2mm; }
+table.check { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
+table.check th { background: #12303d; color: #fff; padding: 2.5mm; font-size: 8.5pt; } table.check td { border-bottom: 1px solid #ece9e2; padding: 2.5mm; text-align: center; } table.check td:first-child { text-align: left; }
+thead { display: table-header-group; } tr { break-inside: avoid; }
+.memo p { margin: 2mm 0; } .lines { height: 14mm; background: repeating-linear-gradient(transparent 0 6.5mm,#c9c5bc 6.5mm 6.8mm); }
+.nlist { background: #fff; padding: 2mm 4mm 2mm 9mm; border-radius: 6px; } .nlist li { padding: 1.5mm 0; border-bottom: 1px solid #ece9e2; }
+.preview-banner { background: #7a2e2e; color: #fff; font-weight: 700; font-size: 8.5pt; padding: 2mm 4mm; border-radius: 6px; margin-bottom: 2mm; }
+.refs { padding-left: 8mm; } .refs li { padding: 2.5mm 0; border-bottom: 1px solid #e3dfd6; } .refs a { color: #1d2b33; text-decoration: none; }
+`;

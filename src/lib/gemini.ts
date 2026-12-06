@@ -119,6 +119,13 @@ export interface GeminiCandidate {
 export interface GeminiResponse {
   candidates?: GeminiCandidate[];
   promptFeedback?: unknown;
+  /** トークン数 (公式 API の応答に付く。費用の見積りに使う)。 */
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
+    totalTokenCount?: number;
+  };
 }
 
 export class GeminiError extends Error {
