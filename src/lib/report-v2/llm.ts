@@ -12,7 +12,7 @@
 import { currentLabFacts, outOfRange } from './compose';
 import type { EvidenceBundle } from './types';
 
-export const PROMPT_VERSION = 'report-v2-manuscript/1.2';
+export const PROMPT_VERSION = 'report-v2-manuscript/1.3';
 /** 入力の上限 (文字数)。超えたら切り詰めずに失敗させる。 */
 export const MAX_INPUT_CHARS = 600_000;
 
@@ -73,6 +73,7 @@ const RULES = [
   '【範囲】良好な点も評価する。食事・運動・睡眠・飲酒の提案は、問診の回答と検査値に結び付けて具体的に書く。',
   '【見本の情報密度・献立】diet.menus は必ず18品。各 description は日本語40〜65文字を目安に2文で書く。具体的な食材の組み合わせ＋その食事を選ぶ理由や実践方法を記す。短い定型文や料理名の言い換えだけにしない。根拠にない数値は書かない。',
   '【見本の情報密度・運動】exercise.activities は必ず11種目。各 description は日本語65〜115文字を目安に2〜3文で書く。種目の進め方・負荷の調整・日常生活での実践例を具体化する。根拠にない回数・期間・運動強度の数値を作らない。',
+  '【見本の情報密度・1か月プラン】diet.weekly は4件。食事ページに載る各週の見出しで、日本語20〜40文字の1文 (例の形: 主食を雑穀にして野菜を先に食べる)。diet.fourWeek の文をそのまま写さない。',
   '【見本の情報密度・4週間】diet.fourWeek は4件。各週は日本語110〜170文字・3文で書く。その週に試す具体的な行動、diet.menus に書いた料理名を1〜2品挙げた使い方、週末に振り返る観点を必ず含める。1文だけの要約にしない。',
   '【見本の情報密度・食材】diet.foodChoices は5件 (category は 主食・主菜・副菜・飲み物・調理法 の順)。各 text は日本語30〜60文字で具体的な食材名と選び方を書く。diet.convenience は3件、各25〜45文字で外食・コンビニでの具体的な選び方を書く。',
   '【見本の情報密度・要点】summary.strengths と summary.improvements はそれぞれ3件 (該当が無い場合のみ減らす)。各40〜90文字で、検査値・問診のどの結果かを具体的に名指しする。summary.priority は60〜110文字。diet.focus と diet.good もそれぞれ3件。',

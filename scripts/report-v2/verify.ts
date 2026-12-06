@@ -13,7 +13,7 @@ import { DirSource } from '../../src/lib/report-v2/dir-source';
 import { buildInventory } from '../../src/lib/report-v2/inventory';
 import { selectData } from '../../src/lib/report-v2/selection';
 import { buildEvidenceBundle, parseReferences } from '../../src/lib/report-v2/evidence';
-import { checkText, indexEvidence } from '../../src/lib/report-v2/validate';
+import { checkDensity, checkText, indexEvidence } from '../../src/lib/report-v2/validate';
 import { buildLlmInput, PROMPT_VERSION } from '../../src/lib/report-v2/llm';
 import { MAX_REVISIONS } from '../../src/lib/report-v2/generate';
 import { walkTexts } from '../../src/lib/report-v2/manuscript';
@@ -127,6 +127,12 @@ async function main() {
     ok(rOk.generation.status === 'complete_pending_approval' && rOk.html, '⑨ 成功: 検証・監査とも問題なし → 承認待ち');
     ok(lOk.calls.join() === 'generate,audit', '⑨ 成功: 第 1 段 生成 → 第 2 段 監査');
     const texts = walkTexts(rOk.document!.manuscript);
+    {
+      const m = structuredClone(rOk.document!.manuscript);
+      ok(!checkDensity(m).some((i) => i.code === 'too_dense'), '⑨ 1か月プランの見出しが短ければ too_dense なし');
+      m.diet.weekly[0] = { ...m.diet.weekly[0], text: 'あ'.repeat(60) };
+      ok(checkDensity(m).some((i) => i.code === 'too_dense' && i.path === 'diet.weekly[0]'), '⑨ 1か月プランの見出しが長すぎると too_dense (公開は止めない)');
+    }
     ok(texts.length > 80 && texts.every(({ t }) => t.origin === 'llm' && t.model === 'stub:ok' && t.promptVersion === PROMPT_VERSION && t.generatedAt === '2026-12-05T00:00:00.000Z' && t.evidenceIds.length > 0 && t.medicalReviewRequired), `⑨ 全文章 (${texts.length}) に origin=llm・モデル・プロンプト版・生成時刻・根拠`);
     ok(rOk.generation.inputCoverage.facts === b.facts.length && rOk.generation.inputCoverage.elithSections.length === b.elithSections.length, '⑨ 入力の内訳を生成履歴に残す');
 

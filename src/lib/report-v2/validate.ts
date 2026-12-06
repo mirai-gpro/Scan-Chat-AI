@@ -187,6 +187,8 @@ export const DENSITY = {
   checkDiet: 8,
   checkLifestyle: 7,
   foodChoices: 5,
+  /** 食事ページの「1か月の食事改善プラン」は 1 行の見出し (見本どおり)。長いとページからあふれる。 */
+  weeklyMax: 40,
 } as const;
 
 export function checkDensity(m: Manuscript): ManuscriptIssue[] {
@@ -197,6 +199,9 @@ export function checkDensity(m: Manuscript): ManuscriptIssue[] {
   };
   m.diet.menus.forEach((x, i) => short(`diet.menus[${i}].description`, x.description, DENSITY.menuDescription, '献立の説明'));
   m.exercise.activities.forEach((x, i) => short(`exercise.activities[${i}].description`, x.description, DENSITY.activityDescription, '運動の説明'));
+  m.diet.weekly.forEach((x, i) => {
+    if (x?.text && len(x) > DENSITY.weeklyMax) out.push(p(`diet.weekly[${i}]`, 'too_dense', `1か月プランの週の見出しが ${len(x)} 文字です。食事ページに収まるよう ${DENSITY.weeklyMax} 文字以内の1文にし、詳細は diet.fourWeek に書いてください`));
+  });
   m.diet.fourWeek.forEach((x, i) => short(`diet.fourWeek[${i}]`, x, DENSITY.fourWeek, '4週間プランの週の説明'));
   const fc = m.diet.foodChoices.filter((r) => r.text.text).length;
   if (fc < DENSITY.foodChoices) out.push(p('diet.foodChoices', 'too_thin', `食材の選び方が ${fc} 件です。主食・主菜・副菜・飲み物・調理法の ${DENSITY.foodChoices} 件で書いてください`));
