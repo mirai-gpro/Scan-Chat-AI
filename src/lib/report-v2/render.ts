@@ -118,9 +118,9 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
 
   // ── 4 AI 疾病予測 ──
   const ai = doc.aiPredictions.slice(0, 5).map((x) => F(x.tenYearFactId)).filter((f): f is Fact => !!f);
-  if (ai.length && m.aiPrediction) {
+  if (ai.length) {
     pages.push(page(`${L.aiEyebrow} · ${dotDate(doc.aiPredictionDate)}`, L.aiTitle, null,
-      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.aiPrediction)}</p>`)}${card(L.thisTime, para(m.aiPrediction.commentary))}</div>
+      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.aiPrediction)}</p>`)}${m.aiPrediction ? card(L.thisTime, para(m.aiPrediction.commentary)) : ''}</div>
       <h2>${esc(L.aiTop)}${ai.length}${esc(L.items)}</h2>
       ${bars(ai.map((f) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}%`,
         sub: `${L.fiveYear} ${f.attrs?.five_year ?? '—'} ／ ${L.relRisk} ${f.attrs?.relative_risk ?? '—'}${L.times}` })))}
@@ -130,9 +130,9 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   // ── 5 遺伝子 ──
   const gn = doc.geneticRisks.slice(0, 5).map((x) => ({ x, f: F(x.ratioFactId) })).filter((y): y is { x: typeof doc.geneticRisks[number]; f: Fact } => !!y.f);
   const gHeld = doc.audit.reviewFlags.some((r) => r.code === 'genetic_duplicate_conflict');
-  if (gn.length && m.genetic) {
+  if (gn.length) {
     pages.push(page(`${L.geneticEyebrow} · ${dotDate(doc.geneticTestDate)}`, L.geneticTitle, null,
-      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.genetic)}</p>`)}${card(L.thisTime, para(m.genetic.commentary))}</div>
+      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.genetic)}</p>`)}${m.genetic ? card(L.thisTime, para(m.genetic.commentary)) : ''}</div>
       <h2>${esc(L.geneticTop)}${gn.length}${esc(L.count)}</h2>
       ${bars(gn.map(({ x, f }) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}${L.times}`,
         sub: [x.category ? `${L.category}${x.category}` : '', x.incidence ? `${L.incidence} ${x.incidence}` : ''].filter(Boolean).join(' ／ ') })))}

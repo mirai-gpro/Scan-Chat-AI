@@ -75,13 +75,14 @@ async function main() {
 
     // ⑤ 重複値
     const g = b.facts.filter((f) => f.domain === 'genetic');
-    ok(!g.some((f) => f.name === '大腸がん'), '⑤ 遺伝子の同名別値はどちらも採らない');
-    ok(g.length === 5 && g.some((f) => f.name === '口腔がん'), '⑤ 他の遺伝子項目は止めない');
-    ok(b.flags.some((f) => f.code === 'genetic_duplicate_conflict' && f.scope === 'genetic:大腸がん'), '⑤ 局所保留として記録');
+    ok(g.some((f) => f.name === '大腸がん' && f.value === 5), '⑤ カテゴリ付きの大腸がん5倍を優先（見本と一致）');
+    ok(g.length === 6 && g.some((f) => f.name === '口腔がん'), '⑤ 他の遺伝子項目は止めない');
+    ok(!b.flags.some((f) => f.code === 'genetic_duplicate_conflict' && f.scope === 'genetic:大腸がん'), '⑤ 別層の概要値4.47倍をカテゴリ付き5倍との競合として扱わない');
 
     // ⑥ AI 予測は入力どおり
     const ai = b.facts.filter((f) => f.domain === 'ai_prediction');
     ok(ai.length === 6 && ai.find((f) => f.name === '脂質異常症')?.value === 15.9, '⑥ AI 予測は選定ファイルの値そのまま');
+    ok(sel.current.Other?.entry.innerKind === 'additional_items', '⑥ 本番の Other.kind=additional_items をAI予測に採用');
     ok(ai.every((f) => f.testDate === '2026-09-02'), '⑥ AI 予測の検査日は内部 test_date');
 
     // ⑦ 推移
