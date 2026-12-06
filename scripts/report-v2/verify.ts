@@ -346,11 +346,12 @@ async function main() {
       try { execFileSync('git', ['diff', '--quiet', BASE, '--', ...V1]); } catch { v1Clean = false; }
       ok(v1Clean, `⑬ V1 の本体・承認・取込・S3 を ${BASE} から 1 行も変えていない (報告書の入口は V2 切替対象)`);
       const reportEntry = readFileSync(join(process.cwd(), 'src/pages/report.astro'), 'utf8');
-      // V1 廃止 (2026-12-06): 管理者は常に V2 へ・利用者は公開スイッチ＋ready のときだけ・送り先は代理表示の prefix 付き。
-      ok(reportEntry.includes("viewer.isAdmin && url.searchParams.get('legacy') === '1'") &&
-        reportEntry.includes("REPORT_V2_PUBLIC_ENABLED") && reportEntry.includes("['ready']") &&
-        reportEntry.includes('viewerPathPrefix(viewer)}/report-v2') && !reportEntry.includes("Astro.redirect('/report-v2'"),
-        '⑬ /report は V2 へ送る (管理者は常に・利用者は公開スイッチ＋ready)・代理表示の prefix を保つ・legacy=1 は管理者だけ');
+      // V1 廃止 (2026-12-06): サインイン済みは全員 V2 へ。公開スイッチ・legacy=1 で V1 へ戻す口を置かない。
+      const v2Route = readFileSync(join(process.cwd(), 'src/pages/report-v2.ts'), 'utf8');
+      ok(reportEntry.includes('viewerPathPrefix(viewer)}/report-v2') && !reportEntry.includes("Astro.redirect('/report-v2'") &&
+        !reportEntry.includes('REPORT_V2_PUBLIC_ENABLED') && !reportEntry.includes("get('legacy') ===") &&
+        !v2Route.includes('REPORT_V2_PUBLIC_ENABLED') && v2Route.includes("['ready']") && v2Route.includes('notReady('),
+        '⑬ V1 廃止: /report はサインイン済みを全員 V2 へ送る (代理表示の prefix 付き)・V1 へ戻す口が無い・未作成は準備中');
       const pick = readFileSync(join(process.cwd(), 'src/lib/report-v2/pick-version.ts'), 'utf8');
       ok(pick.includes("neq('status', 'superseded')") && pick.includes('reproduce:%:${key}') && !/from '\.\/(s3|llm|generate|visuals)/.test(pick),
         '⑬ V2 の版選びは最新受領から作った版だけ (通常・見本再現)・重い依存を引かない');

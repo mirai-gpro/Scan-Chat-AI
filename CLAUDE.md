@@ -1589,12 +1589,11 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
   抜粋つきの結果は**管理者だけ** `/report-v2?run=reproduce&view=compare`、紙面は `/report-v2?run=reproduce`。
   公開の `GET /api/report-v2/synthetic-latest?reproduce=1` は**件数とコードだけ** (uid・本文・抜粋・日付を返さない)。
   **実データを作業端末へ持ち出す口 (暗号化しても) は作らない** (2026-12-06 に作りかけて差し止め)。
-- **【2026-12-06 V1 廃止・発注者指示「既存V1報告書は新V2へ置き換える」】`/report` は V2 へ送る** (`report.astro` 冒頭)。
-  版選びは `src/lib/report-v2/pick-version.ts` 1 か所 (`/report` と `/report-v2` が共用): **最新の受領**から作った版
-  (通常 `source_key=<受領>` / 見本再現 `reproduce:%:<受領>`) のうち完了が新しいもの。**管理者 (代理表示を含む) は常に**
-  (ready / needs_review)・**利用者は `REPORT_V2_PUBLIC_ENABLED=true` かつ ready のときだけ** (実データの結果は管理者のみ、の
-  現行制約を守る唯一のスイッチ)。送り先は**代理表示の prefix 付き** (素の `/report-v2` だと admin 本人の画面へ抜ける)。
-  `?legacy=1` は管理者だけ。V2 が無い回は従来の紙面のまま (行き止まりにしない)。
+- **【2026-12-06 V1 廃止・発注者指示「既存V1報告書は新V2へ置き換える」「廃止」】報告書は V2 だけ。**
+  `/report` はサインイン済みを**全員** `/report-v2` へ送る (代理表示の prefix 付き)。**V1 へ戻す口を作らない**
+  (公開スイッチ `REPORT_V2_PUBLIC_ENABLED`・`?legacy=1` は撤去)。版選びは `src/lib/report-v2/pick-version.ts` 1 か所:
+  最新の受領から作った版 (通常 `<受領>` / 見本再現 `reproduce:%:<受領>`) のうち新しいもの。利用者は ready・管理者は ready/needs_review。
+  デモ表示は合成データの V2 (`synthetic:%`)。V2 が無い回は「準備中」(V1 へは落とさない)。
 - **未実装**: 実 LLM での品質・費用・時間の実測 / ジョブ/DB 永続化/管理プレビュー/承認・公開・V1 切替
   (V2 はまだどこにも公開されない)・見本 HTML の CSS/写真の取り込み・本番 PDF 方式 (S-3)・注意書きの承認。
 
