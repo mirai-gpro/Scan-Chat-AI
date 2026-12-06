@@ -42,7 +42,10 @@ const PARTIAL_DATE_RES: { re: RegExp; key: (m: RegExpMatchArray) => (iso: string
   { re: /(\d{4})\s*年(?!\s*\d)/g, key: (m) => (iso) => iso.startsWith(`${m[1]}-`) },
 ];
 
-const nums = (s: string) => (s.replace(ALNUM_NAME, ' ').match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(Number(n)));
+// 助言の期間・回数・量 (「1ヶ月」「週3回」「1日2杯」) は検査の事実ではないので数値照合から外す。
+// 年 (5年/10年=AI予測の期間)・%・単位つきの検査値 (mg/dL 等) は外さない。
+const PLAN_QTY_RE = /\d+(?:\.\d+)?\s*(?:ヶ月|か月|カ月|ヵ月|週間|週目|日間|日|回|杯|分間|分|時間|食|品目|品|皿|歩|口|本|セット|秒)/g;
+const nums = (s: string) => (s.replace(ALNUM_NAME, ' ').replace(PLAN_QTY_RE, ' ').match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(Number(n)));
 const isoOf = (y: string, m: string, d: string) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
 /** 年月日・年月・月日・年 を空白にする (日付の数字を数値として扱わない)。 */
 const stripDates = (s: string) => PARTIAL_DATE_RES.reduce((acc, { re }) => acc.replace(re, ' '), s.replace(DATE_RE, ' '));
