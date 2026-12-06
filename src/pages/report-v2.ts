@@ -21,9 +21,10 @@ export const GET: APIRoute = async (ctx) => {
     .in('status',statuses).order('completed_at',{ascending:false}).limit(1).maybeSingle();
   if (error) return new Response('Report lookup failed',{status:503,headers:{'cache-control':'no-store'}});
   if (!data?.html) return new Response('Report not generated yet',{status:404,headers:{'cache-control':'no-store'}});
-  return new Response(String(data.html),{
+  const html = String(data.html).replace('</body>', '<script src="/report-v2-print.js" defer></script></body>');
+  return new Response(html,{
     headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store',
       'x-content-type-options':'nosniff','referrer-policy':'no-referrer',
-      'content-security-policy':"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"}
+      'content-security-policy':"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"}
   });
 };
