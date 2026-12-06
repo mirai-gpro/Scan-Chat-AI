@@ -70,6 +70,7 @@ export const L = {
   weekN: '第',
   weekS: '週',
   convenience: 'コンビニ・外食',
+  fourChecks: '4週間で確かめること',
   exEyebrow: 'EXERCISE · ACTION DESIGN',
   exTitle: '運動｜現在地と改善の方向',
   exGood: '既にできていること',

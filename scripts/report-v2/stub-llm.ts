@@ -73,6 +73,9 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
         .map(([c, n, d]) => ({ category: T(c, [el]), name: T(n, [el]), description: T(d, [el]) })),
       fourWeek: ['今の食習慣を土台に、副菜を一品足すことから始めます。', '主食・主菜・副菜がそろったメニューを選びます。', '大豆製品や異なる種類の野菜を取り入れます。', '続けやすかった献立と習慣を振り返って選びます。'].map((x) => T(x, [el])),
       convenience: ['主食だけで済ませず、サラダや豆の惣菜を一品加えます。', '定食を選び、丼や麺のときは小鉢を足します。'].map((x) => T(x, [el])),
+      foodKeep: ['野菜を毎食取り入れています。', '魚と大豆製品を選んでいます。', '甘い飲み物を控えています。'].map((x) => T(x, [el])),
+      foodTry: ['主食に雑穀を混ぜます。', '汁物の味付けを薄くします。', '間食は無糖のものにします。'].map((x) => T(x, [el])),
+      fourWeekChecks: ['主食と副菜をそろえた', '魚や大豆の主菜を選んだ', '外食で小鉢を足した'].map((x) => T(x, [el])),
     },
     findings: att.length ? [{ area: T('今回の健診で確かめたい値', att.map((f) => f.fact_id)), factIds: att.map((f) => f.fact_id),
       explanation: T(`${jp(ck)}の健診で、${att.map((f) => f.item).join('・')}が検査票の基準範囲から外れていました。`, att.map((f) => f.fact_id)),
@@ -119,7 +122,7 @@ export function stubManuscript(input: In, opt: { fabricate?: boolean; missing?: 
   m.exercise.activities.push(...m.exercise.activities.slice(0, 5));
   // 見本の情報密度の下限 (validate.ts DENSITY) を満たす長さにする (スタブだけの補足文)。
   const pad = (t: { text: string }, add: string) => { t.text += add; };
-  m.diet.menus.forEach((x) => pad(x.description, '主食・主菜・副菜をそろえる日の参考にしてください。'));
+  m.diet.menus.forEach((x) => pad(x.description, '主食・主菜・副菜をそろえる日の参考にし、作った日は記録しておきましょう。'));
   m.exercise.activities.forEach((x) => pad(x.description, 'その日の体調に合わせて無理のない範囲で続け、行った日はチェック欄に記録しておきましょう。'));
   m.diet.fourWeek.forEach((x) => pad(x, 'できたことと難しかったことを週末に振り返り、翌週も続けたい工夫を一つ選んで記録しておきましょう。無理なく続けやすいことを何よりも優先してください。'));
   if (opt.unknown) m.summary.lead.evidence_ids = ['zz-999'];

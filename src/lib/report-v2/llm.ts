@@ -12,7 +12,7 @@
 import { currentLabFacts, outOfRange } from './compose';
 import type { EvidenceBundle } from './types';
 
-export const PROMPT_VERSION = 'report-v2-manuscript/1.3';
+export const PROMPT_VERSION = 'report-v2-manuscript/1.4';
 /** 入力の上限 (文字数)。超えたら切り詰めずに失敗させる。 */
 export const MAX_INPUT_CHARS = 600_000;
 
@@ -75,7 +75,7 @@ const RULES = [
   '【見本の情報密度・運動】exercise.activities は必ず11種目。各 description は日本語65〜115文字を目安に2〜3文で書く。種目の進め方・負荷の調整・日常生活での実践例を具体化する。根拠にない回数・期間・運動強度の数値を作らない。',
   '【見本の情報密度・1か月プラン】diet.weekly は4件。食事ページに載る各週の見出しで、日本語20〜40文字の1文 (例の形: 主食を雑穀にして野菜を先に食べる)。diet.fourWeek の文をそのまま写さない。',
   '【見本の情報密度・4週間】diet.fourWeek は4件。各週は日本語110〜170文字・3文で書く。その週に試す具体的な行動、diet.menus に書いた料理名を1〜2品挙げた使い方、週末に振り返る観点を必ず含める。1文だけの要約にしない。',
-  '【見本の情報密度・食材】diet.foodChoices は5件 (category は 主食・主菜・副菜・飲み物・調理法 の順)。各 text は日本語30〜60文字で具体的な食材名と選び方を書く。diet.convenience は3件、各25〜45文字で外食・コンビニでの具体的な選び方を書く。',
+  '【見本の情報密度・食材】diet.foodChoices は5件 (category は 主食・主菜・副菜・飲み物・調理法 の順)。各 text は日本語30〜60文字で具体的な食材名と選び方を書く。diet.convenience は3件、各25〜45文字で外食・コンビニでの具体的な選び方を書く。diet.foodKeep (食材選びで既にできていること) と diet.foodTry (食材選びで改善したいこと) はそれぞれ3件、各20〜40文字で問診の回答に結び付けて書く。diet.fourWeekChecks は3件、4週間プランを実行できたか記録する「〜した」で終わる20文字以内の項目にする。',
   '【見本の情報密度・要点】summary.strengths と summary.improvements はそれぞれ3件 (該当が無い場合のみ減らす)。各40〜90文字で、検査値・問診のどの結果かを具体的に名指しする。summary.priority は60〜110文字。diet.focus と diet.good もそれぞれ3件。',
   '【見本の情報密度・生活】sleep.keep と sleep.improve はそれぞれ3件。sleep.actions は4件 (就寝・起床・休養感など記録できる具体的な行動を20文字以内で)。alcoholSmoking.actions は4件 (記録できる具体的な行動)。exercise.good と exercise.improve はそれぞれ3件。healthManagement の各欄は3件。review の各欄は3件。',
   '【見本の情報密度・行動とチェック】actions の description は日本語60〜100文字・2文、tracking は記録の仕方を具体的に書く。checkSheets.diet は8件、checkSheets.exercise は exercise.activities の11種目に対応する11件、checkSheets.lifestyle は8件。各項目は「〜した」で記録できる20文字以内の短い文にする。',

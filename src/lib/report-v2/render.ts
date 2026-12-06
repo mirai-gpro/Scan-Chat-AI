@@ -179,6 +179,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const fc = m.diet.foodChoices.filter((r) => r.text.text);
   pages.push(page(L.foodEyebrow, L.foodTitle, null,
     `${fc.length ? `<div class="rows">${fc.map((r, i) => `<div class="row"><span class="rn">${String(i + 1).padStart(2, '0')}</span><b>${tx(r.category)}</b><span>${tx(r.text)}</span></div>`).join('')}</div>` : ''}
+    ${(m.diet.foodKeep ?? []).some((t) => t.text) || (m.diet.foodTry ?? []).some((t) => t.text) ? `<div class="g2">${card(L.exGood, ul(m.diet.foodKeep ?? [], 'good'))}${card(L.exImprove, ul(m.diet.foodTry ?? [], 'warn'))}</div>` : ''}
     ${note(NOTICES.diet)}`, p.food));
 
   // ── 9-10 メニュー例 (LLM が書いた件数だけ。固定の献立は使わない) ──
@@ -192,7 +193,8 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   // ── 11 4 週間 ──
   pages.push(page(L.fourEyebrow, L.fourTitle, null,
     `${m.diet.fourWeek.map((w, i) => (w.text ? `<div class="w4"><span>W${i + 1}</span><div><b>${esc(L.weekN)}${i + 1}${esc(L.weekS)}</b><p>${tx(w)}</p></div></div>` : '')).join('')}
-    ${card(L.convenience, ul(m.diet.convenience, 'good'))}`));
+    ${card(L.convenience, ul(m.diet.convenience, 'good'))}
+    ${(m.diet.fourWeekChecks ?? []).some((a) => a.text) ? `<h2>${esc(L.fourChecks)}</h2><div class="g2 checks">${m.diet.fourWeekChecks.filter((a) => a.text).map((a) => `<div class="ck"><span class="box"></span>${tx(a)}</div>`).join('')}</div>` : ''}`));
 
   // ── 12-13 運動 ──
   const activities = m.exercise.activities.filter((a) => a.name.text);
