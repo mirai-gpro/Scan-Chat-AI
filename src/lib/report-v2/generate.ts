@@ -22,6 +22,9 @@ import type { EvidenceBundle, GenerationTrace, Manuscript, ManuscriptIssue } fro
 // One additional revision lets Gemini repair a stray evidence ID without
 // weakening the validator or silently mutating customer-facing prose.
 export const MAX_REVISIONS = 3;
+/** 公開を止めない指摘 (情報量の目安)。再編集は頼むが、残っても needs_review にしない。 */
+export const ADVISORY_CODES: ReadonlySet<string> = new Set(['too_thin']);
+const isBlocking = (i: ManuscriptIssue) => !ADVISORY_CODES.has(i.code);
 
 export interface GenerateOptions {
   allowRealPatientData?: boolean;
@@ -99,8 +102,25 @@ export async function generateManuscript(
   if (!cur) return fail(trace.rounds[trace.rounds.length - 1]?.error ?? 'llm_failed');
 
   let audited = false;
+  let advisoryTried = false;
   for (;;) {
     let issues = cur.issues;
+    // 情報量の不足 (too_thin) は公開を止めない。再編集を 1 回だけ頼み、
+    // その結果が新たな問題を生んだら前の原稿のまま進む (どちらも LLM の原稿・文章は直さない)。
+    if (issues.length && !issues.some(isBlocking)) {
+      if (!advisoryTried && revisions < MAX_REVISIONS) {
+        advisoryTried = true; revisions++; round++;
+        const next = await call(round, 'revise', JSON.stringify({
+          task: 'revise', input, previous_manuscript: toRaw(cur.manuscript),
+          issues: issues.map(({ path, code, message }) => ({ path, code, message })),
+          valid_evidence_ids: [...b.facts.map(f => f.factId), ...b.elithSections.map(e => 'el:' + e.key)],
+          revision_rule: 'Only add concrete detail to the listed items. Keep every other part unchanged. Use only EXISTING evidence ids.',
+        }));
+        if (next && !next.issues.some(isBlocking)) cur = next;
+        continue;
+      }
+      issues = [];
+    }
     if (!issues.length) {
       const a = await audit(round, cur.manuscript);
       audited = true;
