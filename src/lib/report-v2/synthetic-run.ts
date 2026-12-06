@@ -36,14 +36,26 @@ export async function runSyntheticOnce(db: any): Promise<Record<string, unknown>
   return { status: 'synthetic', runs: out };
 }
 
+/**
+ * 写真だけが欠けて止まった回は、間隔を空けて (課金・割り当ての反映後に) 生成し直す。
+ * 同じコミットでも最大 3 回まで (attempt_count)。文章の問題が残る回はやり直さない。
+ */
+export const PHOTO_RETRY_COOLDOWN_MS = 30 * 60 * 1000;
+export function photosOnlyRetry(row: { status?: string; attempt_count?: number; completed_at?: string | null; generation?: { unresolved?: { code?: string }[] } | null }, now = Date.now()): boolean {
+  if (row.status !== 'needs_review' || (row.attempt_count || 0) >= 3) return false;
+  const u = row.generation?.unresolved ?? [];
+  if (!u.length || !u.every((i) => i.code === 'photos_missing')) return false;
+  return now - Date.parse(row.completed_at || '1970-01-01') >= PHOTO_RETRY_COOLDOWN_MS;
+}
+
 async function runSyntheticModel(db: any, apiKey: string, model: string): Promise<Record<string, unknown>> {
   const commit = (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 12);
   const sourceKey = `synthetic:${commit}:${model}`;
 
   const { data: existing, error: seenErr } = await db.from('report_v2_versions')
-    .select('status,attempt_count,started_at').eq('source_key', sourceKey).maybeSingle();
+    .select('status,attempt_count,started_at,completed_at,generation').eq('source_key', sourceKey).maybeSingle();
   if (seenErr) return { status: 'v2_store_unavailable' };
-  if (existing && ['ready', 'needs_review'].includes(existing.status)) return { status: 'already_done', sourceKey };
+  if (existing && ['ready', 'needs_review'].includes(existing.status) && !photosOnlyRetry(existing)) return { status: 'already_done', sourceKey };
   if (existing?.status === 'processing' && Date.now() - Date.parse(existing.started_at || '1970-01-01') < 20 * 60 * 1000) return { status: 'in_progress', sourceKey };
   const n = (existing?.attempt_count || 0) + 1;
   if (n > 3) return { status: 'gave_up', sourceKey };
