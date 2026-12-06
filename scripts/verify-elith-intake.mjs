@@ -64,11 +64,20 @@ const U1 = '11111111-1111-1111-1111-111111111111';
 const U2 = '22222222-2222-2222-2222-222222222222';
 const F = (u, d, n) => `output/user/${u}/date/${d}/${n}`;
 
-/** source_key を持つ行を返すだけの Supabase スタブ。 */
-const sbStub = (ingested = []) => ({
+/** Registered app_users and existing diagnosis_results, with accurate PostgREST chains. */
+const sbStub = (ingested = [], registered = [U1, U2]) => ({
   schema: () => ({
-    from: () => ({
-      select: () => ({ not: async () => ({ data: ingested.map((k) => ({ source_key: k })), error: null }) }),
+    from: (table) => ({
+      select: () => ({
+        not: async () => {
+          if (table !== 'diagnosis_results') throw Error('unexpected .not on ' + table);
+          return { data: ingested.map((k) => ({ source_key: k })), error: null };
+        },
+        in: async (_column, ids) => {
+          if (table !== 'app_users') throw Error('unexpected .in on ' + table);
+          return { data: registered.filter(id => ids.includes(id)).map(diagnostic_user_id => ({ diagnostic_user_id })), error: null };
+        },
+      }),
     }),
   }),
 });
@@ -143,6 +152,27 @@ console.log('\n③ 取りこぼしゼロ / 二度取り込まない\n');
     '「昨日ぶん」にすると件数が増えた日に追い越したぶんを永久に落とす');
 }
 
+
+console.log('\n③b 未登録 S3 UID は外部キーエラーにせず保留し、登録後は取り込む\n');
+{
+  const U3 = '33333333-3333-3333-3333-333333333333';
+  const a = F(U3, '2026_12_07', 'report_text.json');
+  const b = F(U3, '2026_12_07', 'health_checkup.json');
+  const a2 = F(U1, '2026_12_07', 'report_text.json');
+  const b2 = F(U1, '2026_12_07', 'health_checkup.json');
+  M.s3.setFixture([a,b,a2,b2], Object.fromEntries([a,b,a2,b2].map(k => [k, '{"x":1}'])));
+  M.ing.__calls.length = 0;
+  const r = await M.runElithIntake(sbStub([], [U1]), {});
+  ok('未登録のフォルダは holding、実行は失敗しない', r.ok && r.counts.failed === 0 && r.counts.holding === 1,
+    JSON.stringify(r.counts));
+  ok('同時に届く登録済み利用者の受領は正常取り込み', r.counts.done === 1 && M.ing.__calls[0]?.diagnosticUserId === U1);
+  ok('未登録 UID の DB 書込を試みない', !M.ing.__calls.some(c => c.diagnosticUserId === U3));
+  const r2 = await M.runElithIntake(sbStub([], [U1,U3]), {});
+  ok('後日登録された UID は保留から取り込み対象に戻る', r2.counts.done === 2 && r2.counts.holding === 0,
+    JSON.stringify(r2.counts));
+}
+
+// ══════════════════════════════════════════════════════════════════════
 // ══════════════════════════════════════════════════════════════════════
 console.log('\n④ 壊れたものを黙って取り込まない\n');
 {
@@ -194,8 +224,8 @@ console.log('\n⑤ dry-run と入口\n');
   ok('随時の入口は ADMIN_API_KEY', /isAdminAuthorized\(request\)/.test(admin));
   const vercel = JSON.parse(read('vercel.json'));
   const job = (vercel.crons ?? []).find((c) => c.path === '/api/cron/elith-intake');
-  ok('9:00 JST = 0:00 UTC で登録されている', job?.schedule === '0 0 * * *', job?.schedule,
-    'Vercel Cron は UTC');
+  ok('新規Elith受領は2分おきに回収する', job?.schedule === '*/2 * * * *', job?.schedule,
+    '日次9時取込を待たない');
   ok('スキャンの cron を壊していない',
     (vercel.crons ?? []).some((c) => c.path === '/api/cron/scan-worker' && c.schedule === '* * * * *'));
 }
