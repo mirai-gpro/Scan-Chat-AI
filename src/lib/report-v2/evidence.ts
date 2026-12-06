@@ -96,18 +96,37 @@ const GENETIC_CAT_KEYS = ['category', 'カテゴリ', 'section'];
 const GENETIC_INC_KEYS = ['発症率', 'incidence'];
 const pick = (o: Obj, keys: string[]) => { for (const k of keys) if (o[k] !== undefined && o[k] !== null && o[k] !== '') return o[k]; return null; };
 
-/** `references` 本文から資料名と URL を取る。**作らない・補わない。** */
+/**
+ * `references` 本文から資料名と URL を取る。**作らない・補わない・並べ替えない。**
+ * Elith の受領形式は 2 通りある:
+ *   1. 厚生労働省「A」 https://…              (資料名と URL が同じ行)
+ *   1. 参照した公的情報源：厚生労働省「A」     (資料名の行)
+ *      公式参照URL：https://…                  (続く行の URL = 直前の番号付き資料の URL)
+ * 内部の管理情報 (S3 のパス・納品/受領 JSON のファイル名) は顧客向けの一覧に入れない。
+ */
+const INTERNAL = /s3:\/\/|\boutput\/user\/|\buser\/[0-9a-f-]{8,}|\.json\b|amazonaws\.com|納品JSON|受領JSON/i;
 export function parseReferences(text: string): Reference[] {
   const out: Reference[] = [];
+  let cur: Reference | null = null;
+  const urlOf = (s: string) => s.match(/https?:\/\/[^\s)）」』>"'、，,]+/)?.[0]?.replace(/[。.]+$/, '') ?? null;
   for (const raw of text.split('\n')) {
     const line = raw.trim();
-    const m = line.match(/^(?:\d+[.)．]|[-*・])\s*(.+)$/);
-    if (!m) continue;
-    let body = m[1];
-    const url = body.match(/https?:\/\/[^\s)）」]+/)?.[0] ?? null;
-    if (url) body = body.replace(url, '');
-    body = body.replace(/^参照した公的情報源[：:]\s*/, '').replace(/[（(]\s*[)）]/g, '').replace(/[\s:：、,]+$/, '').trim();
-    if (body) out.push({ title: body, url });
+    if (!line) continue;
+    const m = line.match(/^(?:[0-9０-９]+\s*[.)．、）]|[-*・])\s*(.+)$/);
+    if (m) {
+      let body = m[1];
+      const url = urlOf(body);
+      if (url) body = body.replace(url, '');
+      body = body.replace(/^参照した公的情報源[：:]\s*/, '').replace(/公式参照URL[：:]?\s*$/i, '').replace(/[（(]\s*[)）]/g, '').replace(/[\s:：、,]+$/, '').trim();
+      cur = null;
+      if (!body || INTERNAL.test(body) || (url && INTERNAL.test(url))) continue;
+      cur = { title: body, url };
+      out.push(cur);
+      continue;
+    }
+    // 番号の無い行: 直前の資料にまだ URL が無ければ、その行の URL をその資料の URL とする
+    const url = urlOf(line);
+    if (cur && !cur.url && url && !INTERNAL.test(url) && /^(?:公式)?(?:参照)?URL|^https?:\/\//i.test(line)) cur.url = url;
   }
   return out;
 }

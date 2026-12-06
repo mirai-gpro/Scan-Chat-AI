@@ -1,0 +1,60 @@
+/**
+ * 保存済みの V2 報告書を「組版だけ」作り直す (2026-12-06・発注者指示: 日本語書体の修正と参考資料の全件反映)。
+ *
+ * - **文章 (Gemini)・写真 (OpenAI)・グラフは作り直さない。** `document` に保存されたものをそのまま使う。
+ * - 参考資料だけは、その行が選んだ世代の受領 `report_text.json` → `references.text` から
+ *   `parseReferences` で取り直す (LLM は通さない・別の世代を混ぜない)。読めなければ保存済みのまま。
+ * - `document.renderVersion` が `RENDER_VERSION` と違う行だけが対象。1 回の起動で数件ずつ。
+ */
+import { parseReferences } from './evidence';
+import { renderReportV2, RENDER_VERSION } from './render';
+import type { ReportSource } from './source';
+import type { ReportV2Document, Reference } from './types';
+
+type Db = { from: (t: string) => any };
+type Row = { id: string; diagnostic_user_id: string; source_key: string; status: string; selected_generation: string | null;
+  document: (ReportV2Document & { renderVersion?: string }) | null; generation: Record<string, unknown> | null; updated_at: string };
+
+/** 受領 report_text.json (その世代の 1 ファイルだけ) から参考資料を取る。無ければ null。 */
+export async function referencesFromSource(src: ReportSource, generation: string): Promise<Reference[] | null> {
+  if (!/^\d{4}_\d{2}_\d{2}$/.test(generation)) return null;
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(await src.read('output', `date/${generation}/report_text.json`))) as { references?: { text?: unknown } };
+    const text = raw?.references?.text;
+    return typeof text === 'string' && text.trim() ? parseReferences(text) : null;
+  } catch { return null; }
+}
+
+export interface RerenderResult { id: string; sourceKey: string; status: 'rerendered' | 'failed' | 'lost'; references?: number; refsFrom?: 'source' | 'kept'; error?: string }
+
+export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number }): Promise<RerenderResult[]> {
+  const { data, error } = await db.from('report_v2_versions')
+    .select('id,diagnostic_user_id,source_key,status,selected_generation,document,generation,updated_at')
+    .in('status', ['ready', 'needs_review']).not('document', 'is', null)
+    .order('updated_at', { ascending: false }).limit(50);
+  if (error || !Array.isArray(data)) return [];
+  const todo = (data as Row[]).filter((r) => r.document && r.document.renderVersion !== RENDER_VERSION).slice(0, opts.limit ?? 3);
+  const out: RerenderResult[] = [];
+  for (const row of todo) {
+    try {
+      const doc = row.document!;
+      const gen = doc.selectedGeneration ?? row.selected_generation;
+      const src = gen ? await opts.sourceFor(row).catch(() => null) : null;
+      const refs = src && gen ? await referencesFromSource(src, gen) : null;
+      if (refs) doc.references = refs;
+      doc.renderVersion = RENDER_VERSION;
+      const html = renderReportV2(doc, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
+      const now = new Date().toISOString();
+      const rr = [...(((row.generation as { rerenders?: unknown[] } | null)?.rerenders) ?? []),
+        { at: now, render_version: RENDER_VERSION, references: doc.references.length, refs_from: refs ? 'source' : 'kept' }].slice(-10);
+      const upd = await db.from('report_v2_versions').update({ html, document: doc, generation: { ...(row.generation ?? {}), rerenders: rr }, updated_at: now })
+        .eq('id', row.id).eq('updated_at', row.updated_at).select('id').maybeSingle();
+      if (upd.error) throw new Error(String(upd.error.message ?? upd.error).slice(0, 200));
+      out.push(upd.data ? { id: row.id, sourceKey: row.source_key, status: 'rerendered', references: doc.references.length, refsFrom: refs ? 'source' : 'kept' }
+        : { id: row.id, sourceKey: row.source_key, status: 'lost' });
+    } catch (e) {
+      out.push({ id: row.id, sourceKey: row.source_key, status: 'failed', error: String(e instanceof Error ? e.message : e).slice(0, 200) });
+    }
+  }
+  return out;
+}

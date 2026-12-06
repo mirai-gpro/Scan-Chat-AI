@@ -12,7 +12,7 @@ import { selectData, type SelectOptions } from './selection';
 import { buildEvidenceBundle } from './evidence';
 import { assembleDocument } from './compose';
 import { generateManuscript } from './generate';
-import { renderReportV2, type RenderAssets } from './render';
+import { renderReportV2, RENDER_VERSION, type RenderAssets } from './render';
 import type { LlmTransport } from './llm';
 import { generateVisuals, type ImageClient } from './visuals';
 import type { ReportSource } from './source';
@@ -66,6 +66,7 @@ export async function runReportV2(source: ReportSource, opt: RunOptions): Promis
     }
   }
   s = Date.now();
+  document.renderVersion = RENDER_VERSION;
   const html = renderReportV2(document, opt.assets); t.render_ms = Date.now() - s;
   return { bundle, generation: trace, document, html, timings: t };
 }

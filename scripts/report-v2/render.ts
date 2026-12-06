@@ -83,7 +83,22 @@ async function main() {
   const t1 = Date.now();
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/opt/pw-browsers/chromium' }).catch(() => chromium.launch());
   const page = await browser.newPage();
-  await page.setContent(r.html, { waitUntil: 'load' });
+  // setContent では相対 URL (/fonts/report-v2/…) が解決されないので、擬似オリジンで HTML と public/ を返す。
+  // 外部 CDN には一切出ない (書体はリポジトリの public/fonts/report-v2/ から)。
+  const ORIGIN = 'http://report.local';
+  await page.route('**/*', (route) => {
+    const u = new URL(route.request().url());
+    if (u.origin !== ORIGIN) return route.abort();
+    if (u.pathname === '/') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: r.html! });
+    const f = join(REPO, 'public', decodeURIComponent(u.pathname));
+    if (!f.startsWith(join(REPO, 'public') + sep) || !existsSync(f)) return route.fulfill({ status: 404, body: '' });
+    const ct = f.endsWith('.woff2') ? 'font/woff2' : f.endsWith('.png') ? 'image/png' : f.endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream';
+    return route.fulfill({ contentType: ct, body: readFileSync(f) });
+  });
+  await page.goto(`${ORIGIN}/`, { waitUntil: 'load' });
+  await page.waitForFunction(() => (window as unknown as { __reportReady?: boolean }).__reportReady === true, null, { timeout: 60_000 });
+  const fonts = await page.evaluate(() => document.documentElement.getAttribute('data-fonts'));
+  if (fonts !== 'ready') throw new Error(`日本語書体が読み込めていません (data-fonts=${fonts})。PDF は出しません。`);
   await page.pdf({ path: join(outAbs, 'report.pdf'), format: 'A4', printBackground: true, preferCSSPageSize: true });
   await browser.close();
   const pdfMs = Date.now() - t1;
