@@ -28,6 +28,25 @@ const CURRENT_ROLE: Record<CurrentFormat, SelectionRole> = {
 /** 過去分を時系列に使ってよい種別 (同一検査系の数値)。 */
 const HISTORY_FORMATS = new Set(['HealthCheckupData', 'BloodTestData', 'Other', 'CancerRiskAssessmentData', 'HealthAgeData']);
 
+/** Production Other JSON carries AI forecasts as kind=additional_items.
+ * Older synthetic fixtures used kind=ai_prediction. Check the actual payload,
+ * never classify an arbitrary Other file as a forecast.
+ */
+export function hasAiForecastPayload(file: LoadedFile): boolean {
+  if (file.entry.kind !== 'Other') return false;
+  if (!['ai_prediction', 'additional_items'].includes(file.entry.innerKind ?? '')) return false;
+  const root = file.json;
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return false;
+  const data = (root as {data?: unknown}).data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const items = (data as {items?: unknown}).items;
+  return Array.isArray(items) && items.some(item =>
+    !!item && typeof item === 'object' && !Array.isArray(item) &&
+    typeof (item as Record<string,unknown>)['項目名'] === 'string' &&
+    (item as Record<string,unknown>)['10年発症率'] != null);
+}
+
+
 export interface SelectOptions {
   uid: string;
   mode: 'reproduce' | 'normal';
@@ -91,7 +110,7 @@ export function selectData(inv: Inventory, opt: SelectOptions): Selection {
   const current: Partial<Record<CurrentFormat, LoadedFile>> = {};
   const uidOk = (f: LoadedFile) => !f.entry.clientId || f.entry.clientId.toLowerCase() === uid;
   for (const fmt of Object.keys(CURRENT_ROLE) as CurrentFormat[]) {
-    const cands = inputs.filter((f) => f.entry.kind === fmt && f.json && uidOk(f) && (fmt !== 'Other' || f.entry.innerKind === 'ai_prediction'));
+    const cands = inputs.filter((f) => f.entry.kind === fmt && f.json && uidOk(f) && (fmt !== 'Other' || hasAiForecastPayload(f)));
     let pick: LoadedFile | undefined;
     if (opt.mode === 'reproduce') {
       const pin = opt.pins?.[fmt];
