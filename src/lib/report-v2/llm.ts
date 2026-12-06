@@ -18,6 +18,7 @@ import type { EvidenceBundle } from './types';
  * 具体性・個別性・情報量と推移方向の正確さで上回った。公式モデルページ上 gemini-3.5-flash は gemini-3.6-flash へ転送される
  * (実際の応答モデルは呼び出し記録の modelVersion に残る)。設計差分報告 §10.5。
  */
+import { diagnoseError } from './visuals';
 export const REPORT_V2_DEFAULT_MODEL = 'gemini-3.5-flash';
 export const PROMPT_VERSION = 'report-v2-manuscript/3.0';
 /** 入力の上限 (文字数)。超えたら切り詰めずに失敗させる。 */
@@ -216,7 +217,14 @@ export async function geminiTransport(apiKey: string, model: string, onCall?: (r
             const j = JSON.parse(err.body ?? '') as {error?: {message?: string; status?: string}};
             provider = String(j.error?.status ?? '') + ': ' + String(j.error?.message ?? '');
           } catch { /* Do not persist unstructured provider responses. */ }
-          return [String(err.message ?? e), provider].filter(Boolean).join(' | ').slice(0, 500);
+          // 429 は quotaId (分/日・Free/有料) と retryDelay を残す (鍵・本文は含まない)。
+          let quota = '';
+          if (err.status === 429 || /\b429\b/.test(String(err.message))) {
+            const d = diagnoseError(429, err.body ?? '');
+            const retry = /"retryDelay"\s*:\s*"([^"]+)"/.exec(err.body ?? '')?.[1] ?? '';
+            quota = `quota=${d.quotaId ?? '?'} value=${d.quotaValue ?? '?'} tier=${d.tier ?? '?'} retry=${retry || '?'}`;
+          }
+          return [String(err.message ?? e), quota, provider].filter(Boolean).join(' | ').slice(0, 500);
         })() });
         throw e;
       }

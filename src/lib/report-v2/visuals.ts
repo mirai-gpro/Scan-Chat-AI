@@ -437,7 +437,7 @@ export interface ImageAttemptDiag {
   quotaDimensions?: Record<string, string>;
 }
 const maskDigits = (s: string) => s.replace(/\d{5,}/g, (m) => `…${m.slice(-4)}`);
-function diagnoseError(status: number, text: string): Omit<ImageAttemptDiag, 'model' | 'api'> {
+export function diagnoseError(status: number, text: string): Omit<ImageAttemptDiag, 'model' | 'api'> {
   const d: Omit<ImageAttemptDiag, 'model' | 'api'> = { status, message: '' };
   try {
     const j = JSON.parse(text) as { error?: { status?: string; message?: string; details?: Record<string, unknown>[] } };

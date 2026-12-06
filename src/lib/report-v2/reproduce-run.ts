@@ -168,11 +168,16 @@ export async function runReproduceOnce(db: { from: (t: string) => any }): Promis
     .like('source_key', 'reproduce:%').in('status', ['ready', 'needs_review']).limit(1).maybeSingle();
   if (prior.error) return { status: 'v2_store_unavailable' };
   if (prior.data) return { status: 'already_done', source_key_head: prior.data.source_key.split(':').slice(0, 2).join(':') };
-  const { data: existing, error: seenErr } = await db.from('report_v2_versions').select('status,attempt_count,started_at').eq('source_key', sourceKey).maybeSingle();
+  const { data: existing, error: seenErr } = await db.from('report_v2_versions').select('status,attempt_count,started_at,updated_at,error').eq('source_key', sourceKey).maybeSingle();
   if (seenErr) return { status: 'v2_store_unavailable' };
   if (existing?.status === 'processing' && Date.now() - Date.parse(existing.started_at || '1970-01-01') < 20 * 60 * 1000) return { status: 'in_progress' };
   const n = (existing?.attempt_count ?? 0) + 1;
-  if (n > 2) return { status: 'gave_up', attempts: existing?.attempt_count };
+  // Gemini の割り当て超過 (429) は待てば通る: 30 分おきに最大 24 回 (= 約半日) 試す。他の失敗は 2 回で止める。
+  const quotaWait = existing?.status === 'failed' && String(existing.error ?? '').startsWith('quota_429');
+  if (quotaWait) {
+    if (n > 24) return { status: 'gave_up_quota', attempts: existing?.attempt_count };
+    if (Date.now() - Date.parse(existing.updated_at || '1970-01-01') < 30 * 60 * 1000) return { status: 'waiting_quota' };
+  } else if (n > 2) return { status: 'gave_up', attempts: existing?.attempt_count };
   const start = new Date().toISOString();
   const claim = existing
     ? await db.from('report_v2_versions').update({ status: 'processing', attempt_count: n, started_at: start, error: null })
@@ -230,7 +235,8 @@ export async function runReproduceOnce(db: { from: (t: string) => any }): Promis
     const { error: wErr } = await db.from('report_v2_versions').update({
       status, selected_generation: generation, html: result.html, document: result.document,
       generation: { ...result.generation, reproduce: meta }, calls, timings,
-      completed_at: now, updated_at: now, error: status === 'failed' ? 'generation_failed' : null,
+      completed_at: now, updated_at: now,
+      error: status !== 'failed' ? null : calls.some((c) => /\b429\b/.test(c.error ?? '')) ? 'quota_429' : 'generation_failed',
     }).eq('id', id);
     if (wErr) throw new Error('v2_write_failed: ' + String(wErr.message ?? wErr).slice(0, 120));
     return { status, generation, rounds: calls.length, total_ms: timings.total_ms, unproven: evidence.unproven };
