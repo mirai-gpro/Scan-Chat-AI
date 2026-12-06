@@ -4,15 +4,19 @@
  * Admins can preview needs_review; public only sees ready when rollout flag is on.
  */
 import type {APIRoute} from 'astro';
-import {resolveViewer} from '../lib/viewer';
+import {resolveViewer, viewerPathPrefix} from '../lib/viewer';
+import {refreshConfig} from '../lib/app-config';
+import {viewModeFromRequest, shouldUseDemoData} from '../lib/view-mode';
+import {SYN_UID} from '../lib/report-v2/synthetic-fixture';
 import {getServerSupabase} from '../lib/supabase';
 import {pickV2ForLatestReceipt} from '../lib/report-v2/pick-version';
 export const prerender = false;
 export const GET: APIRoute = async (ctx) => {
   const v = await resolveViewer(ctx);
-  const enabled = (import.meta.env.REPORT_V2_PUBLIC_ENABLED || process.env.REPORT_V2_PUBLIC_ENABLED) === 'true';
-  if (!v.uid) return new Response('Unauthorized',{status:401,headers:{'cache-control':'no-store'}});
-  if (!v.isAdmin && !enabled) return new Response('Not available',{status:404,headers:{'cache-control':'no-store'}});
+  // V1 は廃止 (2026-12-06)。報告書は V2 だけ。公開スイッチは置かない (利用者は ready、管理者は ready/needs_review)。
+  if (!v.uid) return new Response(null,{status:302,headers:{location:'/report','cache-control':'no-store'}});
+  await refreshConfig();
+  const demo = shouldUseDemoData(v.uid, viewModeFromRequest(ctx, v).effectiveMode);
   const sb = getServerSupabase();
   if (!sb) return new Response('Report service unavailable',{status:503,headers:{'cache-control':'no-store'}});
   const db = sb.schema('diagnosis') as any;
@@ -26,14 +30,18 @@ export const GET: APIRoute = async (ctx) => {
     const r = await db.from('report_v2_versions').select('html,status,source_key').eq('diagnostic_user_id',v.uid)
       .like('source_key','reproduce:%').in('status',statuses).order('completed_at',{ascending:false}).limit(1).maybeSingle();
     data = r.data; error = !!r.error;
+  } else if (demo) {
+    // デモ表示: 実在の人のデータは出さず、合成データから作った V2 の最新版を見せる。
+    const r = await db.from('report_v2_versions').select('html,status,source_key').eq('diagnostic_user_id',SYN_UID)
+      .like('source_key','synthetic:%').eq('status','ready').order('completed_at',{ascending:false}).limit(1).maybeSingle();
+    data = r.data; error = !!r.error;
   } else {
     // V1 廃止後の既定: 最新の受領から作った版 (通常の生成・見本再現のうち新しいもの)。/report と同じ規則。
     const p = await pickV2ForLatestReceipt(db, v.uid, statuses);
-    if (!p.error && !p.receipt) return new Response('No current Elith report',{status:404,headers:{'cache-control':'no-store'}});
     data = p.version; error = p.error;
   }
   if (error) return new Response('Report lookup failed',{status:503,headers:{'cache-control':'no-store'}});
-  if (!data?.html) return new Response('Report not generated yet',{status:404,headers:{'cache-control':'no-store'}});
+  if (!data?.html) return notReady(viewerPathPrefix(v));
   const html = String(data.html).replace('</body>', '<script src="/report-v2-print.js" defer></script></body>');
   return new Response(html,{
     headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store',
@@ -41,6 +49,14 @@ export const GET: APIRoute = async (ctx) => {
       'content-security-policy':"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"}
   });
 };
+
+/** V2 がまだ無い回。V1 へは戻さない (廃止)。 */
+function notReady(prefix: string): Response {
+  const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI疾病予防報告書</title>
+<style>body{font:16px/1.75 system-ui,"BIZ UDGothic","Hiragino Sans","Noto Sans JP",sans-serif;margin:0;background:#F7F5F0;color:#1F2A30}main{max-width:36rem;margin:15vh auto;padding:2rem;background:#fff;border-radius:12px}a{color:#287F86;font-weight:700}</style>
+<main><h1 style="font-size:1.25rem">AI疾病予防報告書は準備中です</h1><p>報告書ができあがり次第、ダッシュボードからご覧いただけます。</p><p><a href="${prefix}/dashboard">ダッシュボードへ戻る</a></p></main></html>`;
+  return new Response(html,{status:404,headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store','referrer-policy':'no-referrer'}});
+}
 
 const esc = (x: unknown) => String(x ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 /** 管理者専用: 見本再現の A/B/C 突き合わせと入力対応の証跡。本文の抜粋を含むので利用者には出さない。 */
