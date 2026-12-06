@@ -116,7 +116,9 @@ export function checkText(path: string, t: EvidenceText, ix: EvidenceIndex): Man
   // frequently contrasts good results and abnormal results in one sentence:
   // "blood pressure is in range, but glucose is high". Scanning the entire
   // sentence made that accurate text a false range_contradiction.
-  const clauses = t.text.split(/[。！？、；;\n]/).map(x => x.trim()).filter(Boolean);
+  const clauses = t.text.split(/[。！？；;\n]/)
+    .flatMap(sentence => sentence.split(/が、|一方、|しかし、|ただし、|ものの、|けれども、/))
+    .map(x => x.trim()).filter(Boolean);
   for (const clause of clauses) {
     const named = cited.filter(f => f.domain === 'lab' && clause.includes(f.name));
     const states = new Set(named.map(f => outOfRange(f)).filter(r => r !== null));
