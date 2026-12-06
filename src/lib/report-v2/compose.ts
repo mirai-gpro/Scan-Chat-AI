@@ -24,6 +24,11 @@ export function outOfRange(f: Fact): 'high' | 'low' | 'in' | null {
   return 'in';
 }
 
+/** 事実の出どころの検査種別 (Elith 受け渡しの format_id)。取れなければ ''。 */
+export function sourceKind(f: Pick<Fact, 'sourceKey'>): string {
+  return (String(f.sourceKey ?? '').match(/(HealthCheckupData|BloodTestData|CancerRiskAssessmentData|GeneticTestResultData|LifestyleQuestionnaireData|HealthAgeData|Other)_date/) ?? [])[1] ?? '';
+}
+
 export function refLabel(f: Fact): string {
   if (f.refLow != null && f.refHigh != null) return `${L.refRange}${fmtNum(f.refLow)}–${fmtNum(f.refHigh)}`;
   if (f.refHigh != null) return `${L.refHigh}${fmtNum(f.refHigh)}`;

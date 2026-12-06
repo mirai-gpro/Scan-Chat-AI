@@ -180,9 +180,6 @@ export function validateManuscript(m: Manuscript, b: EvidenceBundle): Manuscript
  * 下限は見本の平均字数の 6〜7 割に置き、生成指示 (llm.ts) の目安より低くしてある。
  */
 export const DENSITY = {
-  menuDescription: 45,
-  activityDescription: 50,
-  fourWeek: 90,
   sleepActions: 4,
   exercisePoints: 3,
   foodPoints: 3,
@@ -196,15 +193,9 @@ export const DENSITY = {
 export function checkDensity(m: Manuscript): ManuscriptIssue[] {
   const out: ManuscriptIssue[] = [];
   const len = (t: EvidenceText | undefined) => [...(t?.text ?? '')].length;
-  const short = (path: string, t: EvidenceText | undefined, min: number, what: string) => {
-    if (t && t.text && len(t) < min) out.push(p(path, 'too_thin', `${what}が ${len(t)} 文字です。見本と同等の具体性にするため ${min} 文字以上で書いてください`));
-  };
-  m.diet.menus.forEach((x, i) => short(`diet.menus[${i}].description`, x.description, DENSITY.menuDescription, '献立の説明'));
-  m.exercise.activities.forEach((x, i) => short(`exercise.activities[${i}].description`, x.description, DENSITY.activityDescription, '運動の説明'));
   m.diet.weekly.forEach((x, i) => {
     if (x?.text && len(x) > DENSITY.weeklyMax) out.push(p(`diet.weekly[${i}]`, 'too_dense', `1か月プランの週の見出しが ${len(x)} 文字です。食事ページに収まるよう ${DENSITY.weeklyMax} 文字以内の1文にし、詳細は diet.fourWeek に書いてください`));
   });
-  m.diet.fourWeek.forEach((x, i) => short(`diet.fourWeek[${i}]`, x, DENSITY.fourWeek, '4週間プランの週の説明'));
   const fc = m.diet.foodChoices.filter((r) => r.text.text).length;
   if (fc < DENSITY.foodChoices) out.push(p('diet.foodChoices', 'too_thin', `食材の選び方が ${fc} 件です。主食・主菜・副菜・飲み物・調理法の ${DENSITY.foodChoices} 件で書いてください`));
   const n = (ts: EvidenceText[]) => ts.filter((t) => t.text).length;

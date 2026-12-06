@@ -113,6 +113,16 @@ export const L = {
   refLow: '原票下限',
   refHigh: '原票上限',
   refRange: '原票範囲',
+  /** データの出どころ (検査種別)。グラフ・数値タイルの下に日付と並べて出す。 */
+  srcHealthCheckupData: '健診',
+  srcBloodTestData: '血液検査',
+  srcCancerRiskAssessmentData: 'がんリスク検査',
+  srcGeneticTestResultData: '遺伝子検査',
+  srcOther: 'AI疾病予測',
+  srcLifestyleQuestionnaireData: '問診',
+  sourcePrefix: 'データ：',
+  outOfRangeLegend: '原票の基準範囲外',
+  inRangeLegend: '原票の基準範囲内',
 } as const;
 
 export const WEEKDAYS = ['月', '火', '水', '木', '金', '土', '日'] as const;

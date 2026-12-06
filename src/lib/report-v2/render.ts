@@ -15,7 +15,7 @@
  *
  * 【未了】見本 HTML ソース (CSS・写真) は未受領。色・余白は見本 PDF の目視トレース。
  */
-import { fmtNum, outOfRange, refLabel, valueWithUnit } from './compose';
+import { fmtNum, outOfRange, refLabel, sourceKind, valueWithUnit } from './compose';
 import { L, WEEKDAYS, jpDate } from './labels';
 import { NOTICES, PREVIEW_BANNERS } from './notices';
 import type { EvidenceText, Fact, ReportV2Document } from './types';
@@ -67,7 +67,16 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const vi = doc.visuals?.images ?? {};
   const p: Record<string, string | undefined> = { ...(assets.photos ?? {}), ...vi };
   const charts = (slot: ChartSlot) => (doc.visuals?.charts ?? []).filter((c) => c.slot === slot);
-  const chartHtml = (slot: ChartSlot) => charts(slot).map((c) => renderChart(c, { ai: '%', genetic: L.times, secondaryLabel: L.fiveYear, sub: (sp, it) => {
+  const srcName = (k: string | undefined) => (k ? ((L as Record<string, string>)[`src${k}`] ?? '') : '');
+  /** 出どころ行: 検査種別と日付 (グラフの点に入っている全組み合わせ。推移は最初と最後)。 */
+  const chartSource = (sp: { slot: string; items: { source?: string; date: string | null }[] }) => {
+    const ds = sp.items.map((i) => i.date).filter((d): d is string => !!d).sort();
+    const kinds = [...new Set(sp.items.map((i) => srcName(i.source)).filter(Boolean))].join('・');
+    const when = !ds.length ? '' : ds[0] === ds[ds.length - 1] ? jpDate(ds[0]) : `${jpDate(ds[0])}–${jpDate(ds[ds.length - 1])}`;
+    return kinds || when ? `${L.sourcePrefix}${[kinds, when].filter(Boolean).join(' ')}` : '';
+  };
+  const chartHtml = (slot: ChartSlot) => charts(slot).map((c) => renderChart(c, { ai: '%', genetic: L.times, secondaryLabel: L.fiveYear,
+    source: chartSource, ref: (it) => refLabel({ refLow: it.refLow, refHigh: it.refHigh } as Fact), sub: (sp, it) => {
     const A = it.attrs ?? {};
     if (sp.slot === 'ai') return [A.five_year != null ? `${L.fiveYear} ${A.five_year}` : '', A.relative_risk != null ? `${L.relRisk} ${A.relative_risk}${L.times}` : ''].filter(Boolean).join(' ／ ');
     if (sp.slot === 'genetic') return [A.category ? `${L.category}${A.category}` : '', A.incidence ? `${L.incidence} ${A.incidence}` : ''].filter(Boolean).join(' ／ ');
@@ -116,10 +125,12 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
 
   // ── 3 今回の結果のポイント ──
   const citedLab = (ts: EvidenceText[]) => ts.flatMap((t) => t.evidenceIds).map((id) => F(id)).filter((f): f is Fact => !!f && f.domain === 'lab');
-  const tileFacts = [...new Map([...citedLab(m.summary.improvements), ...citedLab(m.summary.strengths)].map((f) => [f.factId, f])).values()].slice(0, 4);
+  // タイルは「今回の健診」1 系列だけ (別の日の血液検査などを混ぜない)。各タイルに出どころと日付を出す。
+  const tileFacts = [...new Map([...citedLab(m.summary.improvements), ...citedLab(m.summary.strengths)]
+    .filter((f) => (!pd.checkupDate || f.testDate === pd.checkupDate) && sourceKind(f) === 'HealthCheckupData').map((f) => [f.factId, f])).values()].slice(0, 4);
   const tiles = tileFacts.map((f) => {
     const r = outOfRange(f);
-    return `<div class="tile ${r === 'in' ? 'ok' : 'chk'}"><span>${esc(f.name)}</span><b>${esc(typeof f.value === 'number' ? fmtNum(f.value) : f.value)}</b><small>${esc(f.unit ?? '')}${f.unit && refLabel(f) ? ' ／ ' : ''}${esc(refLabel(f))}</small></div>`;
+    return `<div class="tile ${r === 'in' ? 'ok' : 'chk'}"><span>${esc(f.name)}</span><b>${esc(typeof f.value === 'number' ? fmtNum(f.value) : f.value)}</b><small>${esc(f.unit ?? '')}${f.unit && refLabel(f) ? ' ／ ' : ''}${esc(refLabel(f))}</small><small class="src">${esc(srcName(sourceKind(f)))} ${esc(jpDate(f.testDate))}</small></div>`;
   }).join('');
   pages.push(page(L.summaryEyebrow, L.summaryTitle, m.summary.lead,
     `${tiles ? `<div class="tiles">${tiles}</div>` : ''}${chartHtml('health_index')}
@@ -267,13 +278,13 @@ const CSS = `
   @bottom-left { content: "__FOOTER__"; font-size: 7.5pt; color: #8a8f8f; }
   @bottom-right { content: counter(page, decimal-leading-zero) " / " counter(pages, decimal-leading-zero); font-size: 7.5pt; color: #8a8f8f; } }
 * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { margin: 0; background: #f5f3ee; color: #1d2b33; font-family: "BIZ UDGothic","Hiragino Sans","Noto Sans CJK JP","Noto Sans JP",sans-serif; font-size: 9.5pt; line-height: 1.6; }
+body { margin: 0; background: #f5f3ee; color: #1d2b33; font-family: "BIZ UDGothic","Hiragino Sans","Noto Sans CJK JP","Noto Sans JP",sans-serif; font-size: 9pt; line-height: 1.65; }
 .page { break-after: page; padding: 0 2mm; }
 .page:last-child { break-after: auto; }
 .rv2-references { margin-top: 3mm; font-size: 7.5pt; }
 @media print { .rv2-references { display: none; } }
 h1, h2, .ttl, .big { font-family: "Noto Serif CJK JP","Noto Serif JP","Hiragino Mincho ProN","Yu Mincho",serif; color: #12303d; }
-h1 { font-size: 22pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0 2.5mm; } h3 { font-size: 10.5pt; margin: 0 0 2mm; padding-bottom: 2mm; border-bottom: 1px solid #e6e3dc; }
+h1 { font-size: 21pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0 2.5mm; } h3 { font-size: 10.5pt; margin: 0 0 2mm; padding-bottom: 2mm; border-bottom: 1px solid #e6e3dc; }
 .ph { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid #ddd8ce; padding-bottom: 3mm; margin-bottom: 5mm; }
 .ph-r { text-align: right; } .ph-r b { display: block; font-size: 10.5pt; } .ph-r span { font-size: 7.5pt; color: #7d8585; }
 .logos { display: flex; align-items: flex-end; gap: 6mm; } .lg1 { height: 13mm; } .lg1.big { height: 16mm; } .lg2 { height: 7mm; }
@@ -303,6 +314,7 @@ h1 { font-size: 22pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0
 .track { display: block; } .act-b .track, p.track { color: #2a7c80; font-weight: 700; border-top: 1px solid #ece9e2; padding-top: 1.5mm; }
 .tiles { display: grid; grid-template-columns: repeat(4,1fr); gap: 3mm; margin-bottom: 4mm; }
 .tile { background: #fff; border: 1px solid #e3dfd6; border-top: 3px solid #a8835a; border-radius: 10px; padding: 3mm; } .tile.ok { border-top-color: #2a7c80; }
+.tile small.src { margin-top: .8mm; color: #9a9890; }
 .tile span { display: block; font-size: 8pt; color: #5d6668; } .tile b { font-size: 18pt; font-family: "Noto Serif CJK JP",serif; } .tile b.sm { font-size: 13pt; } .tile small { display: block; color: #7d8585; font-size: 7.5pt; }
 .bars { padding: 5mm; } .bar-row { display: grid; grid-template-columns: 30mm 1fr 18mm; align-items: center; gap: 3mm; }
 .bl { font-weight: 700; font-size: 9pt; } .bv { text-align: right; font-weight: 700; }
