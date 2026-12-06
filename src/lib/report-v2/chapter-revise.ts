@@ -20,7 +20,7 @@ import type { ReportSource } from './source';
 import type { ElithSection, EvidenceBundle, EvidenceText, Manuscript, ManuscriptIssue, ReportV2Document } from './types';
 
 /** 改訂の版。上げると、まだこの版で改訂していない報告書がもう一度対象になる。 */
-export const CONTENT_REVISION = 'chapters-2026-12-07b';
+export const CONTENT_REVISION = 'chapters-2026-12-07c';
 export const REVISE_PROMPT_VERSION = 'report-v2-chapter-revise/1.0';
 
 const fieldsOf = (n: Node) => (n.t === 'obj' ? n.fields : {});
@@ -245,7 +245,7 @@ export function normalizeStoredDocument(doc: ReportV2Document): ReportV2Document
 /** worker から 1 件だけ。改訂の対象 = 合成データ以外の ready / needs_review で、まだこの版で改訂していない最新の行。 */
 export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTransport>; sourceFor: (uid: string) => ReportSource }): Promise<Record<string, unknown>> {
   const { data, error } = await db.from('report_v2_versions')
-    .select('id,diagnostic_user_id,source_key,status,completed_at,cr:document->>contentRevision')
+    .select('id,diagnostic_user_id,source_key,status,completed_at,cr:document->>contentRevision,ma:document->manuscript->actions')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
     .not('source_key', 'like', 'synthetic:%').order('completed_at', { ascending: false }).limit(50);
   if (error || !Array.isArray(data)) return { status: 'v2_store_unavailable' };
@@ -254,7 +254,9 @@ export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTra
   const receiptOf = (k: string) => baseOf(k).replace(/^reproduce:[^:]+:/, '');
   const seen = new Set<string>();
   let target: { id: string; diagnostic_user_id: string; source_key: string; status: string } | null = null;
-  for (const r of data as { id: string; diagnostic_user_id: string; source_key: string; status: string; cr: string | null }[]) {
+  for (const r of data as { id: string; diagnostic_user_id: string; source_key: string; status: string; cr: string | null; ma: unknown }[]) {
+    // LLM 原稿を持たない古い形の文書 (2026-12-05 以前の試作) は改訂の対象にしない (2026-12-06 本番で発覚)
+    if (!Array.isArray(r.ma)) continue;
     const rk = `${r.diagnostic_user_id}|${receiptOf(r.source_key)}`;
     if (seen.has(rk)) continue;
     seen.add(rk);
@@ -278,7 +280,7 @@ export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTra
   try {
     const one = await db.from('report_v2_versions').select('document,generation,selected_generation').eq('id', target.id).maybeSingle();
     const doc = one.data?.document as (ReportV2Document & { contentRevision?: string }) | null;
-    if (!doc) throw new Error('base_document_missing');
+    if (!doc || !doc.manuscript) throw new Error('base_document_missing');
     normalizeStoredDocument(doc);
     const b = await bundleFromDocument(doc, deps.sourceFor(target.diagnostic_user_id));
     const llm = await deps.llm();
