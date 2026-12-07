@@ -11,7 +11,7 @@
  */
 
 import type { APIRoute } from 'astro';
-import { scanGeneticPage, scanAiPredictionPage } from '../../../lib/elith-genetic';
+import { scanGeneticPage, scanAiPredictionPage, checkGeneticAgeGraphs } from '../../../lib/elith-genetic';
 import { consolidateAiPredictionItems, type ConsolidateAudit } from '../../../lib/ai-prediction-consolidate';
 import { ELITH_HANDOFF_SCHEMA_VERSION, jstTodayIso } from '../../../lib/elith-export';
 import { refreshConfig, cfgBool } from '../../../lib/app-config';
@@ -148,6 +148,19 @@ export const POST: APIRoute = async ({ request }) => {
       const c = consolidateAiPredictionItems(items);
       deliverItems = c.items;
       consolidation = c.audit;
+    }
+
+    // 遺伝子の年齢別発症予測グラフが Elith の受け入れ形式に合わなければ、S3 にも DB にも書かずに止める
+    // (2023-02-24 分で Elith の変換処理が落ちた・2026-12-07)。値は直さない＝読み直してもらう。
+    if (formatId === 'GeneticTestResultData') {
+      const ageGraphProblems = checkGeneticAgeGraphs(deliverItems);
+      if (ageGraphProblems.length) {
+        return json({
+          ok: false, error: 'genetic_age_graph_invalid',
+          detail: '年齢別発症予測グラフが Elith の受け入れ形式に合っていません。該当ページを読み直してください。S3 にも DB にも書いていません。',
+          problems: ageGraphProblems,
+        }, 422);
+      }
     }
 
     const { folder, stem } = folderOf(prefix, clientId, testDate, formatId);

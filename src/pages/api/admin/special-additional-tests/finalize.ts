@@ -42,6 +42,7 @@ import { canonicalize } from '../../../../lib/canonicalize';
 import { dedupObservations } from '../../../../lib/observation-dedup';
 import { normalizeCancerRisk } from '../../../../lib/cancer-risk-fix';
 import { consolidateAiPredictionItems } from '../../../../lib/ai-prediction-consolidate';
+import { checkGeneticAgeGraphs } from '../../../../lib/elith-genetic';
 import { getS3Config, isS3Configured, putFiles } from '../../../../lib/s3';
 import { getServerSupabase } from '../../../../lib/supabase';
 import { makeSubjectResolver } from '../../../../lib/elith-delivery';
@@ -245,6 +246,19 @@ export const POST: APIRoute = async ({ request }) => {
       ok: false, error: 'no_data',
       detail: '解析結果が空です。原本 S3 にも DB にも何も書いていません。',
     }, 422);
+  }
+
+  // **2.1: 遺伝子の年齢別発症予測グラフの形**（Elith 受け入れ形式・2026-12-07）。
+  //   合わなければ何も書かずに止める。値は直さない（読み直してもらう）。
+  if (testType === 'genetics') {
+    const ageGraphProblems = checkGeneticAgeGraphs(deliverItems);
+    if (ageGraphProblems.length) {
+      return json({
+        ok: false, error: 'genetic_age_graph_invalid',
+        detail: '年齢別発症予測グラフが Elith の受け入れ形式に合っていません。該当ページを読み直してください。原本 S3 にも DB にも何も書いていません。',
+        problems: ageGraphProblems,
+      }, 422);
+    }
   }
 
   // ── 3: 原本が本当に S3 に在るか。**ここで落ちたら DB へ 1 行も書かない** ──

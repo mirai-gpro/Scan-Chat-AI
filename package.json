@@ -57,6 +57,7 @@
     "verify:originals-upload": "node scripts/verify-originals-upload.mjs",
     "verify:scan-originals": "node scripts/verify-scan-originals.mjs",
     "verify:app-user-placeholder": "node scripts/verify-app-user-placeholder.mjs",
+    "verify:genetic-age-graph": "esbuild scripts/verify-genetic-age-graph.ts --bundle --platform=node --format=esm --log-level=error \"--define:import.meta.env={}\" | node --input-type=module",
     "verify:row-exclusion": "node scripts/verify-row-exclusion.mjs",
     "verify:interview-import": "node scripts/verify-interview-import.mjs",
     "verify:originals-put": "node scripts/verify-originals-put.mjs",
