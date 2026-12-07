@@ -239,6 +239,14 @@ async function main() {
         const P = readFileSync(join(process.cwd(), 'src/pages/../lib/report-v2/render.ts'), 'utf8');
         ok(/main\.map\(\(c\) => cardOf\(c, false\)\)\.join\(''\)\}\$\{supp\.map/.test(P), '㉑ 補足の所見は主要所見と同じ格子 (空いた枠を埋め、次のページへこぼさない)');
       }
+      {
+        const cr2 = readFileSync(join(process.cwd(), 'src/lib/report-v2/chapter-revise.ts'), 'utf8');
+        const fv = cr2.slice(cr2.indexOf('export async function fillVisualsOnce'));
+        ok(/if \(Array\.isArray\(r\.ch\)\) continue;/.test(fv) && /generateVisuals\(doc,/.test(fv) && !/generateManuscript|reviseChapters/.test(fv), '㉑ 写真・グラフの後追い: visuals が無い表示中の版だけ・文章は作り直さない');
+        ok(/source_key: newKey/.test(fv) && /missing\.length \? 'needs_review'/.test(fv), '㉑ 写真・グラフの後追い: 新しい行に保存・写真が欠ければ needs_review');
+        const wk3 = readFileSync(join(process.cwd(), 'src/pages/api/cron/report-v2-worker.ts'), 'utf8');
+        ok(/gate\.ok\s*\n?\s*\?\s*await fillVisualsOnce/.test(wk3), '㉑ 写真・グラフの後追いは Gemini の事前確認が 200 のときだけ');
+      }
       ok(typeof CONTENT_REVISION === 'string' && CONTENT_REVISION.length > 0, '㉑ 改訂の版がある');
       const wk2 = readFileSync(join(process.cwd(), 'src/pages/api/cron/report-v2-worker.ts'), 'utf8');
       ok(/gate\.ok\s*\n?\s*\?\s*await reviseStoredOnce/.test(wk2), '㉑ 章の改訂は Gemini の事前確認が 200 のときだけ走る');

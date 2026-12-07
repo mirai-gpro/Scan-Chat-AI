@@ -8,12 +8,12 @@ import type { APIRoute } from 'astro';
 import { getServerSupabase } from '../../../lib/supabase';
 import { runLiveReportV2 } from '../../../lib/report-v2/live-run';
 import { S3Source } from '../../../lib/report-v2/s3-source';
-import { fillMissingPhotos, runImageProbe } from '../../../lib/report-v2/image-probe';
+import { fillMissingPhotos, reportImageClient, runImageProbe } from '../../../lib/report-v2/image-probe';
 import { runSyntheticOnce } from '../../../lib/report-v2/synthetic-run';
 import { rerenderStored } from '../../../lib/report-v2/rerender';
 import { runReproduceOnce } from '../../../lib/report-v2/reproduce-run';
 import { preflightGate } from '../../../lib/report-v2/gemini-preflight';
-import { reviseStoredOnce } from '../../../lib/report-v2/chapter-revise';
+import { fillVisualsOnce, reviseStoredOnce } from '../../../lib/report-v2/chapter-revise';
 import { geminiTransport } from '../../../lib/report-v2/llm';
 import { REPORT_V2_DEFAULT_MODEL } from '../../../lib/report-v2/llm';
 import { buildSyntheticFiles, MemorySource } from '../../../lib/report-v2/synthetic-fixture';
@@ -146,6 +146,18 @@ export const GET: APIRoute = async ({request}) => {
       }).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
     : { status: 'blocked_by_gemini_preflight' };
   if (['ready', 'needs_review', 'failed'].includes(String(revised.status))) return json({ ok: true, status: 'revise_ran', revised });
+  // 写真・グラフが無い保存済みの報告書に、写真・グラフだけを足す (文章は作り直さない)。1 起動 1 件。
+  const visualsFilled = gate.ok
+    ? await fillVisualsOnce(db, {
+        llm: async () => {
+          const apiKey = import.meta.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+          if (!apiKey) throw new Error('GEMINI_API_KEY is not configured');
+          return geminiTransport(apiKey, import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL);
+        },
+        imageClient: async () => (await reportImageClient())?.client ?? null,
+      }).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
+    : { status: 'blocked_by_gemini_preflight' };
+  if (['ready', 'needs_review', 'failed'].includes(String(visualsFilled.status))) return json({ ok: true, status: 'visuals_filled', visualsFilled });
   const rerendered = await rerenderStored(db, { limit: 3, sourceFor: async (r) =>
     r.source_key.startsWith('synthetic:') ? new MemorySource(buildSyntheticFiles())
       : r.source_key.startsWith('output/user/') || r.source_key.startsWith('reproduce:') ? new S3Source(r.diagnostic_user_id) : null }).catch((e) => [{ status: 'failed', error: String(e).slice(0, 120) }]);

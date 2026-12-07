@@ -323,3 +323,79 @@ export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTra
     return { status: 'failed', error: msg };
   }
 }
+
+/** 写真・グラフの後追い生成の版。上げると、まだこの版で埋めていない報告書がもう一度対象になる。 */
+export const VISUALS_FILL = 'visuals-2026-12-07a';
+
+/**
+ * 写真・グラフが無い保存済みの報告書に、写真・グラフだけを後から作って足す (2026-12-07・発注者報告
+ * 「報告書を見ると写真が使われていない」)。
+ *
+ * - 原因: 通常の生成経路 (`live-run.ts`) に写真・グラフが入る前 (2026-12-06 15:42 JST より前) に作られた
+ *   報告書は `document.visuals` を持たない。写真の後追い (`image-probe.fillMissingPhotos`) は needs_review の行と
+ *   プロンプト済みの行だけが対象で、visuals そのものが無い ready の行は埋まらなかった。
+ * - **文章は作り直さない** (原稿はそのまま)。写真は OpenAI (一般化した描写だけを送る `safeImagePrompt`)、
+ *   グラフは事実だけ。元の行は変えず、新しい行 `revised:<VISUALS_FILL>:<元の source_key>` に保存する。
+ * - 写真が全部そろわなければ needs_review (写真は必須・2026-12-06 発注者指示)。
+ */
+export async function fillVisualsOnce(db: Db, deps: { llm: () => Promise<LlmTransport>; imageClient: () => Promise<import('./visuals').ImageClient | null> }): Promise<Record<string, unknown>> {
+  const { data, error } = await db.from('report_v2_versions')
+    .select('id,diagnostic_user_id,source_key,status,completed_at,ma:document->manuscript->actions,ch:document->visuals->charts,mp:document->visuals->trace->missingPhotos')
+    .in('status', ['ready', 'needs_review']).not('document', 'is', null)
+    .not('source_key', 'like', 'synthetic:%').order('completed_at', { ascending: false }).limit(50);
+  if (error || !Array.isArray(data)) return { status: 'v2_store_unavailable' };
+  const baseOf = (k: string) => k.replace(/^revised:[^:]+:/, '');
+  const receiptOf = (k: string) => baseOf(k).replace(/^reproduce:[^:]+:/, '');
+  const seen = new Set<string>();
+  let target: { id: string; diagnostic_user_id: string; source_key: string; status: string } | null = null;
+  for (const r of data as { id: string; diagnostic_user_id: string; source_key: string; status: string; ma: unknown; ch: unknown; mp: unknown }[]) {
+    if (!Array.isArray(r.ma)) continue;
+    const rk = `${r.diagnostic_user_id}|${receiptOf(r.source_key)}`;
+    if (seen.has(rk)) continue;
+    seen.add(rk);
+    // 表示される版 (受領ごとに最新) に visuals が無いときだけ。写真の欠けだけの行は既存の fillMissingPhotos に任せる。
+    if (Array.isArray(r.ch)) continue;
+    target = r; break;
+  }
+  if (!target) return { status: 'nothing_to_fill' };
+  const newKey = `revised:${VISUALS_FILL}:${baseOf(target.source_key)}`;
+  const { data: dup, error: dupErr } = await db.from('report_v2_versions').select('id,status,attempt_count,started_at').eq('source_key', newKey).maybeSingle();
+  if (dupErr) return { status: 'v2_store_unavailable' };
+  if (dup && ['ready', 'needs_review'].includes(dup.status)) return { status: 'already_filled' };
+  if (dup?.status === 'processing' && Date.now() - Date.parse(dup.started_at || '1970-01-01') < 20 * 60 * 1000) return { status: 'in_progress' };
+  if (dup && (dup.attempt_count ?? 0) >= 3) return { status: 'gave_up' };
+  const start = new Date().toISOString();
+  const claim = dup
+    ? await db.from('report_v2_versions').update({ status: 'processing', attempt_count: (dup.attempt_count ?? 0) + 1, started_at: start, error: null }).eq('id', dup.id).eq('attempt_count', dup.attempt_count).select('id').maybeSingle()
+    : await db.from('report_v2_versions').insert({ diagnostic_user_id: target.diagnostic_user_id, source_key: newKey, status: 'processing', attempt_count: 1, started_at: start }).select('id').maybeSingle();
+  if (claim.error || !claim.data) return { status: 'lost_claim' };
+  const id = claim.data.id;
+  const t0 = Date.now();
+  try {
+    const one = await db.from('report_v2_versions').select('document,generation,selected_generation').eq('id', target.id).maybeSingle();
+    const doc = one.data?.document as (ReportV2Document & { contentRevision?: string }) | null;
+    if (!doc || !doc.manuscript) throw new Error('base_document_missing');
+    normalizeStoredDocument(doc);
+    const { generateVisuals } = await import('./visuals');
+    const img = await deps.imageClient();
+    doc.visuals = await generateVisuals(doc, await deps.llm(), { imageClient: img });
+    doc.renderVersion = RENDER_VERSION;
+    const missing = doc.visuals.trace.missingPhotos ?? [];
+    const html = renderReportV2(doc, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
+    const status = missing.length ? 'needs_review' : target.status;
+    const now = new Date().toISOString();
+    const gen = { ...((one.data?.generation as Record<string, unknown>) ?? {}),
+      visualsFill: { from_id: target.id, version: VISUALS_FILL, missing_photos: missing, charts: doc.visuals.charts.length, images: Object.keys(doc.visuals.images ?? {}).length, ms: Date.now() - t0 } };
+    if (missing.length) (gen as { unresolved?: unknown[] }).unresolved = [...(((gen as { unresolved?: unknown[] }).unresolved) ?? []),
+      { path: 'visuals.images', code: 'photos_missing', source: 'program', message: `${missing.length} photo slot(s) have no generated image` }];
+    const w = await db.from('report_v2_versions').update({ status, selected_generation: one.data?.selected_generation ?? doc.selectedGeneration,
+      html, document: doc, generation: gen, completed_at: now, updated_at: now, error: null }).eq('id', id);
+    if (w.error) throw new Error('v2_write_failed');
+    return { status, charts: doc.visuals.charts.length, images: Object.keys(doc.visuals.images ?? {}).length, missing: missing.length, ms: Date.now() - t0 };
+  } catch (e) {
+    const at = e instanceof Error ? (e.stack ?? '').split('\n').slice(1, 4).map((l) => l.trim().replace(/^at /, '').replace(/\(.*[\/]([^\/]+:\d+):\d+\)/, '($1)')).join(' < ') : '';
+    const msg = (String(e instanceof Error ? e.message : e).slice(0, 120) + (at ? ' @ ' + at : '')).slice(0, 300);
+    await db.from('report_v2_versions').update({ status: 'failed', error: msg, updated_at: new Date().toISOString() }).eq('id', id);
+    return { status: 'failed', error: msg };
+  }
+}
