@@ -762,6 +762,9 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
     `docs/lab/demecal_powershell_probe_guide.md`「ログインフォームの構造」が正。
   - **未確定**: **ログイン後**の CSV 一覧 URL とダウンロードリンクの形 (プローブはログインしない設計)。
     実装に要るのはこれだけ。**専用PCでの実行が要る**(証明書がその PC にしかない)。
+- **遺伝子検査の年齢別発症予測グラフは形を固定する (2026-12-07・Elith 回答で確定)**。`items[]` は自由構造のままだが、
+  このグラフだけは `年齢別発症予測: {年代: {あなた, 平均}}` か `年齢別発症予測グラフ: {年代: 値}` の 2 形式・値は単位付き文字列・
+  null 不可。合わない回は納品前に 422 `genetic_age_graph_invalid` で止める (値は直さない)。正本 `docs/elith/elith_s3_data_handoff_spec.md` §7.2.1。
 - 遺伝子 (`GeneticTestResultData`) … Genoplan。**【判定済み 2026-09-01・実測】RPA も PowerShell も専用PC も不要。
   サーバ側 (Vercel) から API 取得で確定。** 正本=`docs/lab/lab_data_reception_overview.md §4`。
   - **【ID 紐づけの確定 v2.1・2026-10-09】タカセ出荷時に「ヤマト運輸送り状番号 + ボックスナンバー」を

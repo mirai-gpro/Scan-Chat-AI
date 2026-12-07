@@ -24,16 +24,23 @@ const GENETIC_USER = `これは遺伝子検査結果レポートの1ページの
 
 出力仕様:
 - 出力は必ず次の形の JSON オブジェクト1つ: {"section": <このページのセクション見出し文字列。無ければ null>, "items": [ <各項目のオブジェクト>, ... ]}
-- **各項目オブジェクトには、印字されていれば必ず次の3フィールドを含めてください**(それ以外の情報＝説明文・判定など は任意のキーで自由に追加してよい):
+- **各項目オブジェクトには、印字されていれば必ず次の3フィールドを含めてください**(年齢別グラフがあれば 4 の形でそれも。それ以外の情報＝説明文・判定など は任意のキーで自由に追加してよい):
   1. \`項目名\`: 「分析項目名」の文字列 (例「乳がん」「潰瘍性大腸炎」「統合失調症」)。
   2. \`発症リスク倍率\`: 「平均と比べたあなたの発症リスク」の倍率。**印字されていれば必ず「X倍」の文字列**にする (例「1.54倍」「0.99倍」「5倍」)。
      - **重要**: 一般疾患・がん等ほぼ全項目に「◯◯倍」が印字されています。**この倍率を絶対に落とさないでください**。
      - 「倍率無し」等で数値が印字されていない項目のみ、このフィールドを省略する (創作しない)。
   3. \`発症率\`: 「あなたの予想発症率」。**％表記 (例「40.6%」) または定性 (例「少し高い」「少し低い」「高い」「低い」)** を印字どおり。
+  4. 年齢別の発症予測グラフ (年齢/年代ごとの予測値のグラフ) は、**次の 2 つの形のどちらかだけ**で書く (Elith 受け入れ形式・2026-12-07 確定)。
+     - 本人と平均の 2 系列があるグラフ → キー \`年齢別発症予測\` に、年代をキー・値を {"あなた": "<値と単位>", "平均": "<値と単位>"} とするオブジェクト。
+       例: "年齢別発症予測": {"40代": {"あなた": "3.2%", "平均": "2.1%"}, "50代": {"あなた": "7.8%", "平均": "5.4%"}}
+     - 値が 1 系列だけのグラフ → キー \`年齢別発症予測グラフ\` に、年代をキー・値を "<値と単位>" とするオブジェクト。本人か平均かは推定しない。
+       例: "年齢別発症予測グラフ": {"40代": "0.12‰"}
+     - 年代の表記と値・単位 (% や ‰) は**印字どおり**の文字列にする。値は必ず単位付きの文字列にし、数値型・配列・null は使わない。
+     - グラフに数値ラベルが印字されていない、または 2 系列のどちらかが読めない年代がある場合は、**このキーごと出さない** (線や棒の位置から値を推測しない)。
 - 体質系など倍率が印字されない項目は \`発症リスク倍率\` を省略し、\`発症率\`(傾向)のみ入れる (創作しない)。
 - ページ全体を通して**同種の項目には同じキー名**を使い、一貫性を保ってください。
 - 値の**創作・推測・補完はしない**。読み取れない/存在しない情報は含めない。**印字されている倍率だけは必ず拾う**。
-- グラフ/バー等の視覚要素は、数値ラベルがあればその数値を採用し、無ければ無理に数値化しない。
+- グラフ/バー等の視覚要素は、数値ラベルがあればその数値を採用し、無ければ無理に数値化しない (年齢別グラフは 4 の形だけ)。
 - **氏名・生年月日・住所などの個人情報は一切含めない**。
 - セクション見出し行 (例「がん > 女性」「一般疾患 > 代謝疾患」) は項目ではないので items に入れない。
 - 該当する項目が無いページ(表紙・説明ページ等)なら items は空配列 [] にする。
@@ -161,4 +168,70 @@ export function scanGeneticPage(input: { imageBase64: string; mimeType: string; 
 /** LAiF「AI 疾病発症予測」1 ページを構造化 (項目名/発症予測 を固定・自由構造)。 */
 export function scanAiPredictionPage(input: { imageBase64: string; mimeType: string; hint?: string | null }): Promise<GeneticPageResult> {
   return scanReportPage(input, AI_PREDICTION_SYSTEM, AI_PREDICTION_USER);
+}
+
+// ── 年齢別発症予測グラフの形の検査 (Elith 受け入れ形式・2026-12-07 Elith 回答で確定) ──
+//
+// 構造化は LLM に委ねているので、年齢別グラフだけは**納品前に形を機械で確かめて止める**
+// (2023-02-24 の分で、年代ごとの値が文字列になり Elith の変換処理が落ちた)。
+// 受け入れる形は 2 つだけ:
+//   ① "年齢別発症予測": { "<年代>": { "あなた": "<値と単位>", "平均": "<値と単位>" }, … }
+//   ② "年齢別発症予測グラフ": { "<年代>": "<値と単位>", … }   (1 系列だけのグラフ)
+// キーごと無いのは可 (数値の印字が無いグラフ)。null は Elith が受け付けない。
+// **ここは止めるだけで、値を作り直したり書き換えたりはしない。**
+
+export const AGE_GRAPH_PAIR_KEY = '年齢別発症予測';
+export const AGE_GRAPH_SINGLE_KEY = '年齢別発症予測グラフ';
+/** 値と単位: 数字を含み、末尾が % か ‰。 */
+const AGE_GRAPH_VALUE_RE = /^[^\d]*\d[\d.,]*\s*[%％‰]$/;
+
+export interface AgeGraphProblem {
+  /** data.items[] の位置 (0 始まり) */
+  index: number;
+  /** 項目名 (あれば) */
+  name: string | null;
+  /** 問題のキー */
+  key: string;
+  reason: string;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function ageValueOk(v: unknown): boolean {
+  return typeof v === 'string' && AGE_GRAPH_VALUE_RE.test(v.trim());
+}
+
+/** 遺伝子検査の items[] の年齢別グラフが Elith の受け入れ形式に合っているかを調べる (問題を列挙するだけ)。 */
+export function checkGeneticAgeGraphs(items: unknown[]): AgeGraphProblem[] {
+  const out: AgeGraphProblem[] = [];
+  items.forEach((el, index) => {
+    if (!isPlainObject(el)) return;
+    const name = typeof el['項目名'] === 'string' ? (el['項目名'] as string) : null;
+    for (const [key, val] of Object.entries(el)) {
+      if (!key.includes('年齢別')) continue;
+      const bad = (reason: string) => out.push({ index, name, key, reason });
+      if (key !== AGE_GRAPH_PAIR_KEY && key !== AGE_GRAPH_SINGLE_KEY) {
+        bad(`キー名が受け入れ形式でない (使えるのは「${AGE_GRAPH_PAIR_KEY}」「${AGE_GRAPH_SINGLE_KEY}」)`);
+        continue;
+      }
+      if (!isPlainObject(val) || Object.keys(val).length === 0) {
+        bad('年代をキーとする空でないオブジェクトでない');
+        continue;
+      }
+      for (const [age, v] of Object.entries(val)) {
+        if (!age.trim()) { bad('年代のキーが空'); continue; }
+        if (key === AGE_GRAPH_SINGLE_KEY) {
+          if (!ageValueOk(v)) bad(`「${age}」の値が単位付きの文字列でない`);
+          continue;
+        }
+        if (!isPlainObject(v)) { bad(`「${age}」が {"あなた","平均"} のオブジェクトでない`); continue; }
+        const keys = Object.keys(v).sort().join(',');
+        if (keys !== ['あなた', '平均'].sort().join(',')) { bad(`「${age}」のキーが「あなた」「平均」の 2 つでない`); continue; }
+        if (!ageValueOk(v['あなた']) || !ageValueOk(v['平均'])) bad(`「${age}」の値が単位付きの文字列でない`);
+      }
+    }
+  });
+  return out;
 }
