@@ -12,6 +12,7 @@
 import type { APIRoute } from 'astro';
 import { getServerSupabase } from '../../../lib/supabase';
 import { SYN_UID } from '../../../lib/report-v2/synthetic-fixture';
+import { CONTENT_REVISION, revisionQueue } from '../../../lib/report-v2/chapter-revise';
 
 export const prerender = false;
 
@@ -117,7 +118,10 @@ async function revisedSummary(sb: any) {
   const count = (re: RegExp) => (html.match(re) ?? []).length;
   const codes: Record<string, number> = {};
   for (const u of rev.unresolved ?? []) codes[u.code] = (codes[u.code] ?? 0) + 1;
+  // いまの改訂がどこまで進んだか (表示中の報告書の件数だけ。誰の報告書かは返さない)
+  const q = await revisionQueue(sb.schema('diagnosis'));
   return res({
+    progress: q.ok ? { content_revision: CONTENT_REVISION, ...q.counts } : { content_revision: CONTENT_REVISION, error: 'lookup_failed' },
     status: data.status, error: data.error ? String(data.error).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '<id>').slice(0, 160) : null, attempts: data.attempt_count,
     content_revision: rev.content_revision ?? null, model: rev.model ?? null, started_at: data.started_at, completed_at: data.completed_at, ms: rev.ms ?? null,
     changed_paths: (rev.changed ?? []).map((p) => p.replace(/\[\d+\]/g, '[]')).reduce<Record<string, number>>((a, p) => ((a[p] = (a[p] ?? 0) + 1), a), {}),
