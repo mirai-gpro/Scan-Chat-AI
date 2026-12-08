@@ -35,7 +35,7 @@ import { RENDER_VERSION } from '../../src/lib/report-v2/render';
 import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 import { prioritizeBrief, rankTrends } from '../../src/lib/report-v2/brief';
-import { bundleFromDocument, checkActionLengths, normalizeStoredDocument, mergeRevision, reviseChapters, CONTENT_REVISION, REVISE_PROMPT_VERSION } from '../../src/lib/report-v2/chapter-revise';
+import { bundleFromDocument, checkActionLengths, normalizeStoredDocument, mergeRevision, reviseChapters, CONTENT_REVISION, REVISE_PROMPT_VERSION, PLAN_CHAPTERS_2026_12_07, PLAN_DIET_WORDING_2026_12_08, CURRENT_PLAN, systemFor, reviseSchema } from '../../src/lib/report-v2/chapter-revise';
 import { toRaw } from '../../src/lib/report-v2/manuscript';
 
 let pass = 0; const fails: string[] = [];
@@ -199,7 +199,7 @@ async function main() {
       const mr = mergeRevision(prev, { chapters, wording_fixes: [
         { path: fixPath, problem: 'honorific', text: prev.summary.lead.text + 'X', evidence_ids: prev.summary.lead.evidenceIds },
         { path: 'nope.path', problem: 'homophone', text: 'Y', evidence_ids: [] },
-        { path: 'diet.fourWeek[0]', problem: 'homophone', text: 'Z', evidence_ids: [] }] }, meta);
+        { path: 'diet.fourWeek[0]', problem: 'homophone', text: 'Z', evidence_ids: [] }] }, meta, PLAN_CHAPTERS_2026_12_07);
       ok(mr.manuscript.summary.lead.text === prev.summary.lead.text + 'X' && mr.manuscript.summary.lead.model === 'stub:rev', '㉑ 改訂: 表記の直しは LLM の文をそのまま差し込み、生成履歴を付け直す');
       ok(mr.rejectedFixes.length === 2 && mr.rejectedFixes.some((r) => r.reason === 'unknown_path') && mr.rejectedFixes.some((r) => r.reason === 'inside_rewritten_chapter'), '㉑ 改訂: 存在しない位置・書き直し対象の章への直しは採らない');
       const untouched = walkTexts(prev).filter(({ path }) => path !== fixPath && !/^(diet\.fourWeek|exercise\.activities|trends|actions)/.test(path));
@@ -211,14 +211,14 @@ async function main() {
       const docR = structuredClone(rOk.document!);
       const bR = await bundleFromDocument(docR, src);
       ok(bR.elithSections.length === b.elithSections.length && bR.facts.length === b.facts.length, '㉑ 改訂の検証用の束: 事実と Elith 原文を保存済み文書と受領本文から組み直す');
-      const rr = await reviseChapters(docR, bR, transport);
+      const rr = await reviseChapters(docR, bR, transport, undefined, PLAN_CHAPTERS_2026_12_07);
       ok(!!rr.manuscript && rr.unresolved.length === 0 && transport.calls === 1, `㉑ 改訂: 問題が無ければ 1 回で終わる (未解決 ${rr.unresolved.map((u) => u.code).join(',')})`);
       ok(/programTrendChart\(doc, t\.name, t\.kind\)/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/render.ts'), 'utf8'))
         && /x\.name === series && x\.kind === kind/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/visuals.ts'), 'utf8')), '㉑ 推移の既定グラフは同じ検査種別の系列だけ (健診と血液検査の同名項目を混ぜない)');
       {
         let n = 0;
         const flaky = { model: 'stub:rev', async generate(_s: string, u: string) { n++; return n === 1 ? '{"chapters": {"actionsIntro": {"text": "壊れ' : JSON.stringify({ chapters, wording_fixes: [] }); } };
-        const rf = await reviseChapters(structuredClone(docR), bR, flaky);
+        const rf = await reviseChapters(structuredClone(docR), bR, flaky, undefined, PLAN_CHAPTERS_2026_12_07);
         ok(!!rf.manuscript && n === 2 && rf.rounds.some((x) => !x.ok && x.kind === 'revise_chapters'), '㉑ 改訂: 壊れた JSON の応答はやり直す (形をプロンプトに書く方式で)');
       }
       ok(/task === 'audit' \|\| task === 'revise_chapters'/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/llm.ts'), 'utf8')), '㉑ 章の改訂は Gemini に JSON の形を強制させる');
@@ -228,7 +228,7 @@ async function main() {
         const keep = JSON.stringify(old.manuscript.summary);
         normalizeStoredDocument(old);
         let fine = true;
-        try { const bo = await bundleFromDocument(old, src); await reviseChapters(old, bo, transport); renderReportV2(old, {}); } catch { fine = false; }
+        try { const bo = await bundleFromDocument(old, src); await reviseChapters(old, bo, transport, undefined, PLAN_CHAPTERS_2026_12_07); renderReportV2(old, {}); } catch { fine = false; }
         ok(fine && JSON.stringify(old.manuscript.summary) === keep && Array.isArray(old.manuscript.diet.menus) && old.manuscript.diet.menus.length === 0,
           '㉑ 改訂: 欄の欠けた古い保存文書でも落ちない (空で補うだけ・文は変えない)');
       }
@@ -248,6 +248,36 @@ async function main() {
         ok(/gate\.ok\s*\n?\s*\?\s*await fillVisualsOnce/.test(wk3), '㉑ 写真・グラフの後追いは Gemini の事前確認が 200 のときだけ');
       }
       ok(typeof CONTENT_REVISION === 'string' && CONTENT_REVISION.length > 0, '㉑ 改訂の版がある');
+      {
+        // 2026-12-08 Wellfort レビュー: 食事の「見直したいこと」「すでに良い習慣」の 2 か所だけを書き直す
+        const P2 = PLAN_DIET_WORDING_2026_12_08;
+        ok(CURRENT_PLAN === P2 && CONTENT_REVISION === P2.version, '㉒ いま適用する改訂は食事の 2 か所 (版が上がり、改訂済みの報告書ももう一度対象になる)');
+        const sys = systemFor(P2);
+        ok(/diet\.focus/.test(sys) && /ましょう/.test(sys) && /diet\.good/.test(sys) && /バランス/.test(sys) && !/diet\.fourWeek …|exercise\.activities …|actions …/.test(sys) && /wording_fixes: 今回は使わない/.test(sys),
+          '㉒ 改訂の指示は対象の 2 か所だけ (未来形の呼びかけ・何のことか明示) で、他の章・表記直しを頼まない');
+        const sch = reviseSchema(P2) as any;
+        ok(JSON.stringify(Object.keys(sch.properties.chapters.properties)) === '["diet"]'
+          && JSON.stringify(Object.keys(sch.properties.chapters.properties.diet.properties)) === '["focus","good"]', '㉒ 改訂で返させる形は diet.focus と diet.good だけ');
+        const ev = prev.diet.focus[0].evidenceIds;
+        const raw2 = { chapters: { diet: {
+          focus: prev.diet.focus.map((t, i) => ({ text: `見直し${i}を取り入れましょう。`, evidence_ids: t.evidenceIds })),
+          good: prev.diet.good.map((t, i) => ({ text: `良い習慣${i}を続けている。`, evidence_ids: t.evidenceIds.length ? t.evidenceIds : ev })) } },
+          wording_fixes: [{ path: 'summary.lead', problem: 'honorific', text: 'X', evidence_ids: ev }] };
+        const m2 = mergeRevision(prev, raw2, meta, P2);
+        ok(m2.manuscript.diet.focus.every((t, i) => t.text === `見直し${i}を取り入れましょう。` && t.model === 'stub:rev') && m2.manuscript.diet.good.every((t, i) => t.text === `良い習慣${i}を続けている。`),
+          '㉒ 食事の 2 か所は LLM の文をそのまま差し込む');
+        ok(m2.rejectedFixes.some((r) => r.reason === 'wording_fixes_not_in_plan') && m2.manuscript.summary.lead.text === prev.summary.lead.text, '㉒ この改訂では他の文への表記直しを採らない');
+        const after2 = new Map(walkTexts(m2.manuscript).map(({ path, t }) => [path, t]));
+        const others = walkTexts(prev).filter(({ path }) => !/^diet\.(focus|good)\[/.test(path));
+        ok(others.length > 50 && others.every(({ path, t }) => after2.get(path) === t || after2.get(path)?.text === t.text && after2.get(path)?.model === t.model),
+          `㉒ 対象外の文 (${others.length}) は 1 文字も変わらない (4 週間・運動・行動も含む)`);
+        let seenSys = '';
+        const tp = { model: 'stub:rev', async generate(sysIn: string) { seenSys = sysIn; return JSON.stringify(raw2); } };
+        const r2 = await reviseChapters(structuredClone(docR), bR, tp);
+        ok(!!r2.manuscript && JSON.stringify(r2.changed) === '["diet.focus","diet.good"]' && /diet\.good/.test(seenSys) && !/exercise\.activities …/.test(seenSys),
+          `㉒ 既定の改訂は食事の 2 か所だけを変える (未解決 ${r2.unresolved.map((u) => u.code).join(',')})`);
+      }
+      ok(/diet\.focus[^']*ましょう/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/llm.ts'), 'utf8')), '㉒ 新しく作る報告書も「見直したいこと」は「〜ましょう」・良い習慣は何のことか明示');
       const wk2 = readFileSync(join(process.cwd(), 'src/pages/api/cron/report-v2-worker.ts'), 'utf8');
       ok(/gate\.ok\s*\n?\s*\?\s*await reviseStoredOnce/.test(wk2), '㉑ 章の改訂は Gemini の事前確認が 200 のときだけ走る');
       const pv = readFileSync(join(process.cwd(), 'src/lib/report-v2/pick-version.ts'), 'utf8');

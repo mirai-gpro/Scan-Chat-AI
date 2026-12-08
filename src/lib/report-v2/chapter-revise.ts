@@ -19,24 +19,65 @@ import { renderReportV2, RENDER_VERSION } from './render';
 import type { ReportSource } from './source';
 import type { ElithSection, EvidenceBundle, EvidenceText, Manuscript, ManuscriptIssue, ReportV2Document } from './types';
 
+/**
+ * 改訂の計画。**改訂ごとに「書き直させる箇所」を決める** (発注者指示: 内容修正が必要な部分だけを個別に改訂する)。
+ * 版 (`version`) を上げると、まだこの版で改訂していない報告書がもう一度対象になる。
+ */
+export interface RevisionPlan {
+  version: string;
+  /** 書き直させる箇所 (原稿のパス)。ここに無い章は LLM へ書き直しを頼まない・差し替えない。 */
+  targets: string[];
+  /** 対象外の文の表記の誤り (wording_fixes) も直させるか。 */
+  wordingFixes: boolean;
+}
+/** 2026-12-07: 表紙の行動・4 週間・運動・推移の解説 (P1「内容の具体性」)。 */
+export const PLAN_CHAPTERS_2026_12_07: RevisionPlan = {
+  version: 'chapters-2026-12-07d',
+  targets: ['actions', 'actionsIntro', 'diet.fourWeek', 'exercise.activities', 'trends'],
+  wordingFixes: true,
+};
+/**
+ * 2026-12-08: Wellfort レビュー (黄様の報告書)。食事の「今回、特に見直したいこと」は今後の行動なので
+ * 「〜ましょう」の呼びかけに、「すでに良い習慣」は何のバランスかなど対象が分かる具体的な習慣に。
+ * **この 2 か所だけ**を書き直す (他の章・写真は作り直さない)。
+ */
+export const PLAN_DIET_WORDING_2026_12_08: RevisionPlan = {
+  version: 'diet-wording-2026-12-08a',
+  targets: ['diet.focus', 'diet.good'],
+  wordingFixes: false,
+};
+/** いま worker が適用する改訂。 */
+export const CURRENT_PLAN: RevisionPlan = PLAN_DIET_WORDING_2026_12_08;
 /** 改訂の版。上げると、まだこの版で改訂していない報告書がもう一度対象になる。 */
-export const CONTENT_REVISION = 'chapters-2026-12-07d';
-export const REVISE_PROMPT_VERSION = 'report-v2-chapter-revise/1.0';
+export const CONTENT_REVISION = CURRENT_PLAN.version;
+export const REVISE_PROMPT_VERSION = 'report-v2-chapter-revise/1.1';
 
 const fieldsOf = (n: Node) => (n.t === 'obj' ? n.fields : {});
-const S = fieldsOf(SHAPE);
 const TXT: Node = { t: 'text' };
-/** 改訂で書き直させる章 (形は SHAPE から取る = 二重管理しない)。 */
-const PART: Node = {
-  t: 'obj', fields: {
-    actions: S.actions,
-    actionsIntro: S.actionsIntro ?? TXT,
-    diet: { t: 'obj', fields: { fourWeek: fieldsOf(S.diet).fourWeek } },
-    exercise: { t: 'obj', fields: { activities: fieldsOf(S.exercise).activities } },
-    trends: S.trends,
-  },
-};
-const REWRITE_PREFIXES = ['actions', 'actionsIntro', 'diet.fourWeek', 'exercise.activities', 'trends.commentary'];
+/** SHAPE の中の 1 箇所の形 (形は SHAPE から取る = 二重管理しない)。 */
+function shapeAt(path: string): Node {
+  let n: Node = SHAPE;
+  for (const k of path.split('.')) {
+    const f = fieldsOf(n)[k];
+    if (!f) return k === 'actionsIntro' ? TXT : (() => { throw new Error('unknown_revision_target:' + path); })();
+    n = f;
+  }
+  return n;
+}
+/** 計画の対象箇所だけを持つ形 (例: diet.focus と diet.good → { diet: { focus, good } })。 */
+export function partFor(plan: RevisionPlan): Node {
+  const root: Node = { t: 'obj', fields: {} };
+  for (const path of plan.targets) {
+    const keys = path.split('.');
+    let cur = root as Extract<Node, { t: 'obj' }>;
+    keys.slice(0, -1).forEach((k) => {
+      if (!cur.fields[k]) cur.fields[k] = { t: 'obj', fields: {} };
+      cur = cur.fields[k] as Extract<Node, { t: 'obj' }>;
+    });
+    cur.fields[keys.at(-1)!] = shapeAt(path);
+  }
+  return root;
+}
 
 function partSchema(node: Node): unknown {
   switch (node.t) {
@@ -48,34 +89,52 @@ function partSchema(node: Node): unknown {
     case 'nullable': return partSchema(node.of);
   }
 }
-export const REVISE_SCHEMA = {
+export function reviseSchema(plan: RevisionPlan) {
+  return {
   type: 'object',
   properties: {
-    chapters: partSchema(PART),
+    chapters: partSchema(partFor(plan)),
     wording_fixes: { type: 'array', maxItems: 40, items: { type: 'object', properties: {
       path: { type: 'string' }, problem: { type: 'string', enum: ['honorific', 'homophone', 'unit', 'answer_wording', 'unsupported_claim'] },
       text: { type: 'string' }, evidence_ids: { type: 'array', items: { type: 'string' } } }, required: ['path', 'problem', 'text', 'evidence_ids'] } },
   },
   required: ['chapters', 'wording_fixes'],
-};
+  };
+}
+export const REVISE_SCHEMA = reviseSchema(CURRENT_PLAN);
 
-export const SYSTEM_CHAPTER_REVISE = [
-  'あなたは健康報告書の執筆者です。既に書いた原稿 (previous_manuscript) のうち、指定した章だけを書き直します。他の章は書き直しません。',
-  '■ chapters: 次の 5 か所を書き直して返す。',
-  '  actions … 表紙の 5 つの行動。theme は前回と同じ順・同じ値。title は 14 字以内の短い行動名 (例の型:「食事を整える」「体を動かす」)。description は 1〜2 文・60 字以内で、その人の回答や検査値に結び付けた具体的な行動。tracking は 20 字以内で「何を記録するか」だけ (行動の説明と重ねない)。問診の回答を引くときは回答の語のまま。',
-  '  actionsIntro … 表紙の「今月から始める 5 つの行動」の下に置く 2 文 (合計 80 字以内)。previous_manuscript.actions の 5 つに取り組む姿勢を短く伝える。数値を入れない。',
-  '  diet.fourWeek … 4 件。各週 3〜4 文で、その週に取り組む具体的な行動、食事やメニューの例 (previous_manuscript.diet.menus から選んでよい)、週末の振り返り方を書く。文を「第1週」などの見出しで始めない (見出しは紙面が付ける)。',
-  '  exercise.activities … 11 件。group と name は前回と同じでよい。description は 2〜3 文で、やり方、強さの目安 (「会話ができる程度」など言葉で)、注意点を書く。新しい回数・時間の数値を作らない。',
-  '  trends.commentary … chapter_briefs の trends 章 (must_cover) が選んだ系列だけを、同じ検査種別・同じ項目の点で、最初と最後の日付と向きを正しく説明する。別の系列・別の検査の値を混ぜない。',
-  '■ wording_fixes: 上の 4 か所以外で、次の誤りがある文だけを挙げ、直した文を返す。誤りの無い文は挙げない。path は previous_manuscript の位置 (例 summary.strengths[1]・actions[2].description・exercise.lead)。',
+/** 書き直させる箇所ごとの指示 (計画の targets に入っているものだけをプロンプトへ入れる)。 */
+export const TARGET_INSTRUCTIONS: Record<string, string> = {
+  actions: '  actions … 表紙の 5 つの行動。theme は前回と同じ順・同じ値。title は 14 字以内の短い行動名 (例の型:「食事を整える」「体を動かす」)。description は 1〜2 文・60 字以内で、その人の回答や検査値に結び付けた具体的な行動。tracking は 20 字以内で「何を記録するか」だけ (行動の説明と重ねない)。問診の回答を引くときは回答の語のまま。',
+  actionsIntro: '  actionsIntro … 表紙の「今月から始める 5 つの行動」の下に置く 2 文 (合計 80 字以内)。previous_manuscript.actions の 5 つに取り組む姿勢を短く伝える。数値を入れない。',
+  'diet.fourWeek': '  diet.fourWeek … 4 件。各週 3〜4 文で、その週に取り組む具体的な行動、食事やメニューの例 (previous_manuscript.diet.menus から選んでよい)、週末の振り返り方を書く。文を「第1週」などの見出しで始めない (見出しは紙面が付ける)。',
+  'exercise.activities': '  exercise.activities … 11 件。group と name は前回と同じでよい。description は 2〜3 文で、やり方、強さの目安 (「会話ができる程度」など言葉で)、注意点を書く。新しい回数・時間の数値を作らない。',
+  trends: '  trends.commentary … chapter_briefs の trends 章 (must_cover) が選んだ系列だけを、同じ検査種別・同じ項目の点で、最初と最後の日付と向きを正しく説明する。別の系列・別の検査の値を混ぜない。',
+  'diet.focus': '  diet.focus … 食事の「今回、特に見直したいこと」1〜4 件 (件数は前回と同じでよい)。これから取り組むことなので、読者への呼びかけ「〜ましょう」で終える (「〜します」「〜を取り入れます」と言い切らない)。何を・どのように見直すかが分かる具体的な行動にし、その人の検査値や問診の回答に結び付ける。前回の文の趣旨と根拠は保つ。',
+  'diet.good': '  diet.good … 食事の「すでに良い習慣」1〜4 件 (件数は前回と同じでよい)。問診の回答から確認できる、すでにできている食習慣を、何をしているかが分かるように書く (例の型:「朝食を毎日とっている」「野菜を毎食とるようにしている」)。「バランス」「意識」のような語だけで終えず、何の (食事のどの部分の) ことかを明示する。心がけの一般論 (「〜が大切です」) にしない。問診で確認できない習慣を「できている」と書かない。根拠になる回答の fact_id を evidence_ids に入れる。',
+};
+const WORDING_FIX_RULES = [
+  '■ wording_fixes: 上で書き直す箇所以外で、次の誤りがある文だけを挙げ、直した文を返す。誤りの無い文は挙げない。path は previous_manuscript の位置 (例 summary.strengths[1]・actions[2].description・exercise.lead)。',
   '  honorific … 読者自身の行動に尊敬語の受け身を使っている (「ウォーキングを行われている」→「ウォーキングを続けている」)。',
   '  homophone … 同音異義語の取り違え (姿勢の意味で「体制」と書いている、など)。',
   '  unit … 単位が facts の unit と違う (eGFR などは facts の表記どおりに)。',
   '  answer_wording … 問診の回答の語 (量・単位・飲み物の種類) を変えたり組み替えたりしている。回答の語のまま書き直す。例: 回答が「1合未満（ビール中瓶1本未満）」なのに「ビール1合未満」と書く (単位と飲み物を組み替えている) のは誤り。「1回1合未満（ビール中瓶1本未満）」のように回答の語で書く。facts の lifestyle の answer を必ず突き合わせる。',
   '  unsupported_claim … 入力 (facts・Elith 原文) に書かれていない事柄を断定している。入力で言えることだけに直す。',
   '  直すのは誤りの部分だけで、文の趣旨・長さ・根拠は変えない。',
-  '■ 共通の規則: すべての文に evidence_ids (facts の fact_id か Elith 原文の el:…) を付け、入力に実在する ID だけを使う。文に書く数値・日付はその根拠に在るものだけ。range_vs_reference が high/low の値を基準内と書かない。診断の断定・治療の指示・受診時期の指定・恐怖をあおる言い方をしない。マークアップ・URL・箇条書き記号を入れない。1 文 240 字以内。',
-].join('\n');
+];
+const COMMON_RULES = '■ 共通の規則: すべての文に evidence_ids (facts の fact_id か Elith 原文の el:…) を付け、入力に実在する ID だけを使う。文に書く数値・日付はその根拠に在るものだけ。range_vs_reference が high/low の値を基準内と書かない。診断の断定・治療の指示・受診時期の指定・恐怖をあおる言い方をしない。マークアップ・URL・箇条書き記号を入れない。1 文 240 字以内。';
+
+/** 計画に合わせた改訂の指示。 */
+export function systemFor(plan: RevisionPlan): string {
+  return [
+    'あなたは健康報告書の執筆者です。既に書いた原稿 (previous_manuscript) のうち、指定した章だけを書き直します。他の章は書き直しません。',
+    `■ chapters: 次の ${plan.targets.length} か所を書き直して返す。`,
+    ...plan.targets.map((t) => TARGET_INSTRUCTIONS[t] ?? `  ${t}`),
+    ...(plan.wordingFixes ? WORDING_FIX_RULES : ['■ wording_fixes: 今回は使わない。空の配列を返す。']),
+    COMMON_RULES,
+  ].join('\n');
+}
+export const SYSTEM_CHAPTER_REVISE = systemFor(CURRENT_PLAN);
 
 type Raw = { chapters?: unknown; wording_fixes?: unknown };
 
@@ -100,21 +159,19 @@ function setAt(m: unknown, path: string, v: unknown): boolean {
 export interface MergeResult { manuscript: Manuscript; changed: string[]; rejectedFixes: { path: string; reason: string }[]; issues: ManuscriptIssue[] }
 
 /** LLM の応答を前回原稿へ差し込む。**文は LLM が返したものをそのまま使う。** */
-export function mergeRevision(prev: Manuscript, raw: Raw, meta: TextMeta): MergeResult {
+export function mergeRevision(prev: Manuscript, raw: Raw, meta: TextMeta, plan: RevisionPlan = CURRENT_PLAN): MergeResult {
   const issues: ManuscriptIssue[] = [];
-  const part = readNode(PART, raw.chapters, '', meta, issues) as { actions: Manuscript['actions']; actionsIntro: EvidenceText; diet: { fourWeek: EvidenceText[] }; exercise: { activities: Manuscript['exercise']['activities'] }; trends: Manuscript['trends'] };
+  const part = readNode(partFor(plan), raw.chapters, '', meta, issues);
   const m = structuredClone(prev) as Manuscript;
-  m.actions = part.actions;
-  m.actionsIntro = part.actionsIntro;
-  m.diet.fourWeek = part.diet.fourWeek;
-  m.exercise.activities = part.exercise.activities;
-  m.trends = part.trends;
-  const changed = [...REWRITE_PREFIXES];
+  // 対象箇所だけを LLM が返した文で差し替える (それ以外は 1 文字も変えない)
+  for (const path of plan.targets) setAt(m, path, getAt(part, path));
+  const changed = [...plan.targets];
   const valid = new Set(walkTexts(prev).filter(({ t }) => t.text).map(({ path }) => path));
   const rejectedFixes: MergeResult['rejectedFixes'] = [];
   for (const f of Array.isArray(raw.wording_fixes) ? raw.wording_fixes as Record<string, unknown>[] : []) {
     const path = String(f.path ?? '');
-    if (REWRITE_PREFIXES.some((p) => path === p || path.startsWith(p + '[') || path.startsWith(p + '.'))) { rejectedFixes.push({ path, reason: 'inside_rewritten_chapter' }); continue; }
+    if (!plan.wordingFixes) { rejectedFixes.push({ path, reason: 'wording_fixes_not_in_plan' }); continue; }
+    if (plan.targets.some((p) => path === p || path.startsWith(p + '[') || path.startsWith(p + '.'))) { rejectedFixes.push({ path, reason: 'inside_rewritten_chapter' }); continue; }
     if (!valid.has(path)) { rejectedFixes.push({ path, reason: 'unknown_path' }); continue; }
     if (typeof f.text !== 'string' || !f.text) { rejectedFixes.push({ path, reason: 'empty_text' }); continue; }
     const t = readNode(TXT, { text: f.text, evidence_ids: f.evidence_ids }, path, meta, issues) as EvidenceText;
@@ -165,7 +222,7 @@ export function checkActionLengths(m: Manuscript): ManuscriptIssue[] {
 }
 const inChanged = (changed: string[]) => (i: ManuscriptIssue) =>
   changed.some((p) => i.path === p || i.path.startsWith(p + '[') || i.path.startsWith(p + '.'))
-  || (i.code === 'coverage_missing' && /^trends/.test(i.path));
+  || (i.code === 'coverage_missing' && changed.includes('trends') && /^trends/.test(i.path));
 
 export interface ChapterReviseResult {
   manuscript: Manuscript | null;
@@ -176,7 +233,7 @@ export interface ChapterReviseResult {
   fixesByProblem: Record<string, number>;
 }
 
-export async function reviseChapters(doc: ReportV2Document, b: EvidenceBundle, llm: LlmTransport, now = () => new Date()): Promise<ChapterReviseResult> {
+export async function reviseChapters(doc: ReportV2Document, b: EvidenceBundle, llm: LlmTransport, now = () => new Date(), plan: RevisionPlan = CURRENT_PLAN): Promise<ChapterReviseResult> {
   const rounds: ChapterReviseResult['rounds'] = [];
   const brief = buildReportBrief(b);
   const input = { ...buildLlmInput(b), chapter_briefs: briefForLlm(brief) };
@@ -197,7 +254,7 @@ export async function reviseChapters(doc: ReportV2Document, b: EvidenceBundle, l
     let lastErr = '';
     for (const task of ['revise_chapters', 'revise_chapters_plain', 'revise_chapters_plain']) {
       try {
-        const out = await llm.generate(SYSTEM_CHAPTER_REVISE, user(task), REVISE_SCHEMA);
+        const out = await llm.generate(systemFor(plan), user(task), reviseSchema(plan));
         const body = out.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '');
         let j: unknown;
         try { j = JSON.parse(body); } catch {
@@ -213,7 +270,7 @@ export async function reviseChapters(doc: ReportV2Document, b: EvidenceBundle, l
     }
     if (!raw) break;
     const meta: TextMeta = { model: llm.model, promptVersion: REVISE_PROMPT_VERSION, generatedAt: now().toISOString(), round };
-    const merged = mergeRevision(round === 1 ? doc.manuscript : last!.manuscript, raw, meta);
+    const merged = mergeRevision(round === 1 ? doc.manuscript : last!.manuscript, raw, meta, plan);
     if (round > 1 && last) merged.changed = [...new Set([...last.changed, ...merged.changed])];
     if (round === 1) fixesByProblem = {};
     for (const f of Array.isArray(raw.wording_fixes) ? raw.wording_fixes as { problem?: unknown }[] : []) {
