@@ -35,7 +35,7 @@ import { RENDER_VERSION } from '../../src/lib/report-v2/render';
 import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
 import { prioritizeBrief, rankTrends } from '../../src/lib/report-v2/brief';
-import { bundleFromDocument, checkActionLengths, normalizeStoredDocument, mergeRevision, reviseChapters, CONTENT_REVISION, REVISE_PROMPT_VERSION, PLAN_CHAPTERS_2026_12_07, PLAN_DIET_WORDING_2026_12_08, CURRENT_PLAN, systemFor, reviseSchema } from '../../src/lib/report-v2/chapter-revise';
+import { bundleFromDocument, checkActionLengths, normalizeStoredDocument, mergeRevision, reviseChapters, CONTENT_REVISION, REVISE_PROMPT_VERSION, PLAN_CHAPTERS_2026_12_07, PLAN_DIET_WORDING_2026_12_08, CURRENT_PLAN, systemFor, reviseSchema, revisionQueue } from '../../src/lib/report-v2/chapter-revise';
 import { toRaw } from '../../src/lib/report-v2/manuscript';
 
 let pass = 0; const fails: string[] = [];
@@ -276,6 +276,24 @@ async function main() {
         const r2 = await reviseChapters(structuredClone(docR), bR, tp);
         ok(!!r2.manuscript && JSON.stringify(r2.changed) === '["diet.focus","diet.good"]' && /diet\.good/.test(seenSys) && !/exercise\.activities …/.test(seenSys),
           `㉒ 既定の改訂は食事の 2 か所だけを変える (未解決 ${r2.unresolved.map((u) => u.code).join(',')})`);
+      }
+      {
+        // 改訂の進み具合: 受領ごとに表示中の 1 行で数え、3 回失敗した受領は飛ばして後ろへ進む
+        const CR = CONTENT_REVISION;
+        const rows = [
+          { id: '1', diagnostic_user_id: 'u1', source_key: `revised:${CR}:output/user/u1/date/2026_11_01/`, status: 'ready', cr: CR, ma: [] },
+          { id: '2', diagnostic_user_id: 'u1', source_key: 'output/user/u1/date/2026_11_01/', status: 'ready', cr: null, ma: [] },
+          { id: '3', diagnostic_user_id: 'u2', source_key: 'output/user/u2/date/2026_11_02/', status: 'ready', cr: 'old', ma: [] },
+          { id: '4', diagnostic_user_id: 'u3', source_key: 'revised:old:output/user/u3/date/2026_11_03/', status: 'needs_review', cr: 'old', ma: [] },
+          { id: '5', diagnostic_user_id: 'u4', source_key: 'output/user/u4/date/2026_11_04/', status: 'ready', cr: null, ma: null },
+        ];
+        const tried = [{ source_key: `revised:${CR}:output/user/u2/date/2026_11_02/`, status: 'failed', attempt_count: 3 }];
+        const chain = (result: unknown): any => new Proxy(() => {}, { get: (_t, k) => k === 'then' ? (res: (v: unknown) => void) => res(result) : () => chain(result) });
+        let call = 0;
+        const fdb = { from: () => chain(call++ === 0 ? { data: rows, error: null } : { data: tried, error: null }) };
+        const qq = await revisionQueue(fdb as any);
+        ok(qq.ok && qq.counts.receipts === 3 && qq.counts.done === 1 && qq.counts.gaveUp === 1 && qq.counts.pending === 1 && qq.pending[0].id === '4',
+          `㉒ 改訂の進み具合: 受領ごとに 1 件・済み/残り/諦めを数え、諦めた受領で止まらず次へ (${JSON.stringify(qq.counts)})`);
       }
       ok(/diet\.focus[^']*ましょう/.test(readFileSync(join(process.cwd(), 'src/lib/report-v2/llm.ts'), 'utf8')), '㉒ 新しく作る報告書も「見直したいこと」は「〜ましょう」・良い習慣は何のことか明示');
       const wk2 = readFileSync(join(process.cwd(), 'src/pages/api/cron/report-v2-worker.ts'), 'utf8');

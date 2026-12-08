@@ -314,26 +314,54 @@ export function normalizeStoredDocument(doc: ReportV2Document): ReportV2Document
 }
 
 /** worker から 1 件だけ。改訂の対象 = 合成データ以外の ready / needs_review で、まだこの版で改訂していない最新の行。 */
-export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTransport>; sourceFor: (uid: string) => ReportSource }): Promise<Record<string, unknown>> {
+type QueueRow = { id: string; diagnostic_user_id: string; source_key: string; status: string; cr: string | null; ma: unknown };
+export interface RevisionQueue {
+  ok: boolean;
+  /** 表示中の版 (受領ごとに最新の 1 行) のうち、まだこの版で改訂していないもの (新しい順)。 */
+  pending: QueueRow[];
+  /** 表示中の版の数・改訂済み・3 回失敗して諦めた数 (件数だけ)。 */
+  counts: { receipts: number; done: number; pending: number; gaveUp: number };
+}
+/**
+ * 改訂の対象を数える (worker と状況確認が同じ関数を使う = 数え方を二重に持たない)。
+ * 3 回失敗した受領は飛ばす (以前は先頭の 1 件が諦めになると、後ろの報告書へ一生進まなかった)。
+ */
+export async function revisionQueue(db: Db): Promise<RevisionQueue> {
+  const empty = { ok: false, pending: [], counts: { receipts: 0, done: 0, pending: 0, gaveUp: 0 } };
   const { data, error } = await db.from('report_v2_versions')
     .select('id,diagnostic_user_id,source_key,status,completed_at,cr:document->>contentRevision,ma:document->manuscript->actions')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
-    .not('source_key', 'like', 'synthetic:%').order('completed_at', { ascending: false }).limit(50);
-  if (error || !Array.isArray(data)) return { status: 'v2_store_unavailable' };
-  // 受領ごとに最新の 1 行だけ (古い版は改訂しない)。改訂済みの行は元の source_key から除く。
-  const baseOf = (k: string) => k.replace(/^revised:[^:]+:/, '');
-  const receiptOf = (k: string) => baseOf(k).replace(/^reproduce:[^:]+:/, '');
+    .not('source_key', 'like', 'synthetic:%').order('completed_at', { ascending: false }).limit(500);
+  if (error || !Array.isArray(data)) return empty;
+  const { data: tried, error: triedErr } = await db.from('report_v2_versions')
+    .select('source_key,status,attempt_count').like('source_key', `revised:${CONTENT_REVISION}:%`).limit(1000);
+  if (triedErr) return empty;
+  const gaveUpKeys = new Set(((tried ?? []) as { source_key: string; status: string; attempt_count: number | null }[])
+    .filter((t) => !['ready', 'needs_review', 'processing'].includes(t.status) && (t.attempt_count ?? 0) >= 3).map((t) => t.source_key));
   const seen = new Set<string>();
-  let target: { id: string; diagnostic_user_id: string; source_key: string; status: string } | null = null;
-  for (const r of data as { id: string; diagnostic_user_id: string; source_key: string; status: string; cr: string | null; ma: unknown }[]) {
+  const pending: QueueRow[] = [];
+  let receipts = 0, done = 0, gaveUp = 0;
+  for (const r of data as QueueRow[]) {
     // LLM 原稿を持たない古い形の文書 (2026-12-05 以前の試作) は改訂の対象にしない (2026-12-06 本番で発覚)
     if (!Array.isArray(r.ma)) continue;
     const rk = `${r.diagnostic_user_id}|${receiptOf(r.source_key)}`;
     if (seen.has(rk)) continue;
     seen.add(rk);
-    if (r.cr === CONTENT_REVISION) continue;
-    target = r; break;
+    receipts++;
+    if (r.cr === CONTENT_REVISION) { done++; continue; }
+    if (gaveUpKeys.has(`revised:${CONTENT_REVISION}:${baseOf(r.source_key)}`)) { gaveUp++; continue; }
+    pending.push(r);
   }
+  return { ok: true, pending, counts: { receipts, done, pending: pending.length, gaveUp } };
+}
+// 受領ごとに最新の 1 行だけ (古い版は改訂しない)。改訂済みの行は元の source_key から除く。
+const baseOf = (k: string) => k.replace(/^revised:[^:]+:/, '');
+const receiptOf = (k: string) => baseOf(k).replace(/^reproduce:[^:]+:/, '');
+
+export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTransport>; sourceFor: (uid: string) => ReportSource }): Promise<Record<string, unknown>> {
+  const q = await revisionQueue(db);
+  if (!q.ok) return { status: 'v2_store_unavailable' };
+  const target = q.pending[0] ?? null;
   if (!target) return { status: 'nothing_to_revise' };
   const newKey = `revised:${CONTENT_REVISION}:${baseOf(target.source_key)}`;
   const { data: dup, error: dupErr } = await db.from('report_v2_versions').select('id,status,attempt_count,started_at').eq('source_key', newKey).maybeSingle();
