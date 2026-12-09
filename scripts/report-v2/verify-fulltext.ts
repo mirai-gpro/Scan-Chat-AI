@@ -224,6 +224,15 @@ async function main() {
     results[name] = { html: r.html, src, check: c };
   }
 
+  // ②' 受領原稿の誤字の小見出し (2026-12-09 実データ「日常活動・疲労をめない動き」) も同じ枠へ配置する (原文は直さない)
+  {
+    const typo = '4. 日常活動・疲労をめない動き';
+    const plan = planElithLayout([{ key: 'exercise', section_name: '運動アドバイス', actual_chars: 1,
+      text: ['1. 運動の目的と現在地', '2. 有酸素運動', '3. 筋力を維持する運動', typo, '5. 安全に続けるポイント'].map((h) => `### ${h}\n\n合成の本文です。`).join('\n\n') }] as never);
+    const sub = plan.subs.find((x) => x.heading?.line.display === typo);
+    ok(sub?.slot === 'exercise2', `②' 誤字の小見出し「${typo}」も見本の exercise2 ページ (実際 ${sub?.slot ?? 'なし'})`);
+  }
+
   // ③ 退行注入: 欠け・改変・URL 落ち・未表示キー・順序の乱れは必ず FAIL
   {
     const files = withReport(VARIANTS.menus18);
