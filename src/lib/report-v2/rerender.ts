@@ -65,7 +65,7 @@ export function storedSourceKind(sourceKey: string): 'synthetic' | 's3' | null {
 export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number; budgetMs?: number }): Promise<RerenderResult[]> {
   // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
   const { data, error } = await db.from('report_v2_versions')
-    .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version,fc:generation->rerenderFail->>code')
+    .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version,fc:generation->rerenderFail->>code,fx:generation->rerenderFail->>v')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
     .not('source_key', 'like', 'image-probe:%') // 画像の疎通確認の記録 (報告書ではない)
     .order('updated_at', { ascending: false }).limit(1000);
@@ -78,11 +78,14 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
   const deadline = Date.now() + (opts.budgetMs ?? 120_000);
   // 同じ版で作り直せなかった行 (受領を読めない・組版が止まった) は記録済みなので繰り返さない (次の版の配備でまた試す)
   // (理由のコードが空の記録は理由を取り直すためにもう一度試す)
-  const ids = (data as { id: string; rv: string | null; fv?: string | null; fc?: string | null }[]).filter((r) => r.rv !== RENDER_VERSION && !(r.fv === RENDER_VERSION && r.fc)).map((r) => r.id);
+  // (記録の形が古い v<2 の行は、小見出し名を取り直すためにもう一度試す)
+  const ids = (data as { id: string; rv: string | null; fv?: string | null; fc?: string | null; fx?: string | null }[]).filter((r) => r.rv !== RENDER_VERSION && !(r.fv === RENDER_VERSION && r.fc && r.fx === '2')).map((r) => r.id);
   /** 作り直せなかった理由を行に記録する (document・html・status・updated_at は変えない)。理由はコードと章キーだけ (原稿の文は入れない) */
   const markFail = async (row: Row, status: string, error?: string) => {
     const code = error ? error.split(':').slice(0, 2).join(':').toLowerCase().replace(/[^a-z_:]/g, '').slice(0, 60) : '';
-    await db.from('report_v2_versions').update({ generation: { ...(row.generation ?? {}), rerenderFail: { render_version: RENDER_VERSION, status, code, at: new Date().toISOString() } } })
+    // 対応表に無い小見出しで止まった回だけ、その小見出しの名前 (最大 40 字・本文ではない) を残す (2026-12-09 発注者承認: 対応表へ足すため)
+    const heading = error && /^elith_(unknown_heading|heading_out_of_order):/.test(error) ? error.split(':').slice(2).join(':').slice(0, 40) : undefined;
+    await db.from('report_v2_versions').update({ generation: { ...(row.generation ?? {}), rerenderFail: { v: '2', render_version: RENDER_VERSION, status, code, ...(heading ? { heading } : {}), at: new Date().toISOString() } } })
       .eq('id', row.id).eq('updated_at', row.updated_at).then(() => undefined, () => undefined);
   };
   const out: RerenderResult[] = [];
