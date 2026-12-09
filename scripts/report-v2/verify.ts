@@ -23,7 +23,7 @@ import { renderReportV2 } from '../../src/lib/report-v2/render';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { L } from '../../src/lib/report-v2/labels';
 const escH = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-import { APPROVED, tplAiThisTime, tplBring, tplGeneticResult, tplLifestyle, tplNextValues, tplOtherDates, tplWellness } from '../../src/lib/report-v2/approved-fixed';
+import { APPROVED, tplSameSeries, tplAiThisTime, tplBring, tplGeneticResult, tplLifestyle, tplNextValues, tplOtherDates, tplWellness } from '../../src/lib/report-v2/approved-fixed';
 import { classifyOpenAiError, openAiImageClient, openAiImageUsd } from '../../src/lib/report-v2/openai-image';
 import { safeImagePrompt, generatePhotos } from '../../src/lib/report-v2/visuals';
 import { fillMissingPhotos, probeDue, runImageProbe, statusAfterPhotos, PROBE_RETRY_MS } from '../../src/lib/report-v2/image-probe';
@@ -175,6 +175,14 @@ async function main() {
         ok(d2.patientDisplay.name === nm, '㉑ 宛名の保存値は変えない');
       }
       ok(html.includes(`class="acts-intro">${escH(APPROVED.coverIntro)}`) && /class="acts-intro">[^<]*<span class="elh-sep">[^<]*<\/span><span class="elh" data-elh="abstract">/.test(html), '㉑ 表紙: 承認済みの導入文に続けて Elith の章名を導入欄に出す');
+      { // 2026-12-09 最終仕上げ: 見本 p4・p5・p7 の一覧表と注記
+        const pg = (t: string) => { const i = html.indexOf(`<h1>${t}</h1>`); return i < 0 ? '' : html.slice(i, html.indexOf('<section class="page', i) >>> 0); };
+        const aiP = pg(escH(L.aiTitle)), gnP = pg(escH(L.geneticTitle)), trP = pg(escH(L.trendTitle));
+        ok(/class="kv2"><div><b>[^<]+<\/b><span>5\u5e74 [^<]* \uFF0F 10\u5e74 [\d.]+%<\/span>/.test(aiP), '⑰ 見本 p4: 5年・10年の一覧表 (予測データから)');
+        ok(aiP.includes(`<b>${escH(L.aiPositionHead)}</b>`) && aiP.includes(escH(APPROVED.aiPositionTail)), '⑰ 見本 p4: 「結果の位置づけ：」の注記 (見本の原文)');
+        ok(/class="kv2"><div><b>[^<]+<\/b><span>[\d.]+\u500d/.test(gnP) && gnP.includes(escH(APPROVED.geneticRanking)), '⑰ 見本 p5: 倍率の一覧表と見本どおりの注記');
+        ok(trP.includes(`<h3>${escH(L.compareNote)}</h3>`) && trP.includes(escH(tplSameSeries('\u8840\u6db2\u691c\u67fb'))), '⑰ 見本 p7: 「数字を比較するときの注意」(見本の行の骨＋事実)');
+      }
       // 受領原稿が無い古い文書だけ LLM 原稿で組む (以下は LLM 組版の確認)
       const llmOnly = (d: typeof rOk.document) => ({ ...structuredClone(d!), elithText: [] as never[], legacyLlmLayout: true });
       ok(renderReportV2(llmOnly(rOk.document), {}).includes('class="acts-intro"'), '㉑ 受領原稿の無い文書: 表紙に 5 つの行動の導入 (LLM の文) を置く');

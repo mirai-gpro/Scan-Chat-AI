@@ -33,6 +33,12 @@ export const APPROVED = {
     review: '行動の見える化と、次回の検査・生活習慣の確認につなげます。',
   } as Record<string, string>,
   /** AI 疾病予測 (見本 p4) の注記 */
+  /** AI 疾病予測 (見本 p4)「結果の位置づけ：」の 2 文目 (1 文目は notices.aiRanking と同文) */
+  aiPositionTail: '現在の健診異常とは別に説明・確認します。',
+  /** 遺伝子 (見本 p5) の最後の注記 */
+  geneticRanking: '上記はリスク倍率が高い順であり、医学的な重要度の順位ではありません。遺伝子リスクだけを根拠に診断や受診時期の判断は行いません。',
+  /** 振り返り (見本 p20) の「用途：」の本文 (試作版の間だけ) */
+  usage: 'この報告書は試作版で、医学的な内容の確認が完了していません。疾病予測や遺伝子リスクは診断を意味しません。受診や治療の判断には利用せず、検査結果票を持参して医師にご相談ください。',
   aiNote: '今回の予測値を示しています。検査日が異なる結果を合算していません。予測値の詳しい解釈は医療機関でご確認ください。',
   /** チェック欄 (見本 p11・p14・p15・p16) */
   fourChecks: ['食事と副菜の組み合わせを意識した', '魚・大豆・野菜のメニューを選んだ', '実行しやすかった献立を記録した'],
@@ -65,3 +71,7 @@ export const tplNextValues = (names: string[]) => `${names.join('・')}などの
 export const tplWellness = (age: string, date: string) => `ウェルネス年齢${age}歳は、${date}の検査結果に対応する値です。`;
 export const tplOtherDates = (names: string[]) => `${names.join('と')}は、健診とは異なる検査日に得られた結果です。`;
 export const tplLifestyle = (date: string) => `生活習慣の情報は${date}の回答内容に基づいています。`;
+/** 見本 p7「数字を比較するときの注意」の各行の骨 (検査の種別・月・項目名は事実から。条件に当たる行だけ出す) */
+export const tplSameSeries = (src: string) => `上段は${src}の同一系列データ。`;
+export const tplSeparateCheckup = (month: number) => `${month}月の健診は別系列として区別。`;
+export const tplUnitDiffers = (name: string) => `${name}は単位表記が異なるため安易な推移線にしない。`;

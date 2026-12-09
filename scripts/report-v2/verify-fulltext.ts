@@ -9,13 +9,13 @@
  * 文章量・見出し数・メニュー数を変えた受領 JSON (3 通り) でも欠落 0 を確かめる。
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { buildSyntheticFiles, MemorySource, SYN_UID, type SyntheticFile } from '../../src/lib/report-v2/synthetic-fixture';
 import { APPROVED } from '../../src/lib/report-v2/approved-fixed';
-import { pickInfoSentences } from '../../src/lib/report-v2/info-slots';
+import { INFO_SLOT_RULES, pickInfoSlot } from '../../src/lib/report-v2/info-slots';
 import { checkElithFullText, elithLines, extractElithSource, fullTextCheckMarkdown, removedOnlyMarkers, type ElithSource } from '../../src/lib/report-v2/elith-fulltext';
 import { checkElithPlacement, planElithLayout } from '../../src/lib/report-v2/elith-layout';
 import { stubTransport } from './stub-llm';
@@ -167,8 +167,22 @@ async function main() {
       // 2026-12-09 最終仕様: Elith 原稿のある紙面に LLM の個別文を載せない (記録行は原稿に無いので出さない・枠は空欄で残す)
       const tracks = [...cov.matchAll(/<p class="track">[^<]*?\uFF1A([^<]*)<\/p>/g)].map((x) => x[1]);
       ok(tracks.length >= 1 && tracks.every((t) => Object.values(APPROVED.coverTrack).includes(t)), '② 追加指示: 表紙の「記録：」は見本の承認済み固定文だけ (LLM 文ではない)');
-      for (const slot of ['dietGood', 'exGood', 'exImprove', 'sleepKeep', 'sleepImprove'])
-        ok(!new RegExp(`data-unfilled="${slot}"`).test(r.html) || !pickInfoSentences(planElithLayout(src.sections), slot as never).length, `② 追加指示: 情報表示欄 ${slot} は Elith 原文があれば再掲し、無いときだけ未充足`);
+      { // 2026-12-09 最終仕上げ: 情報表示欄は対応表 (章・小見出し・段落) だけで中身を決め、当たらない欄は未充足のまま残す
+        const P = planElithLayout(src.sections);
+        for (const slot of Object.keys(INFO_SLOT_RULES).filter((k) => k !== 'dietFocus') as (keyof typeof INFO_SLOT_RULES)[]) {
+          const pk = pickInfoSlot(P, slot);
+          const unf = new RegExp(`data-unfilled="${slot}"`).test(r.html);
+          ok(pk.status === 'filled' ? !unf : unf, `② 最終仕上げ: 情報表示欄 ${slot} は対応表の原文があれば掲載し、無いときだけ未充足 (${pk.status}${pk.reason ? `: ${pk.reason}` : ''})`);
+        }
+        ok(!/match:|RegExp|\.test\(/.test(readFileSync('src/lib/report-v2/info-slots.ts', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '② 最終仕上げ: 情報表示欄の対応は語の一致で文を拾わない (章・小見出し・段落の表だけ)');
+        const ss = seg('summary');
+        ok(ss.includes('<h3>\u3067\u304d\u3066\u3044\u308b\u3053\u3068 \u2014 \u7d99\u7d9a</h3>') && ss.includes('<h3>\u6539\u5584\u30fb\u78ba\u8a8d\u304c\u5fc5\u8981</h3>') && /data-slotcard="summaryPriority"><b>\u4eca\u6708\u306e\u512a\u5148\u884c\u52d5\uff1a<\/b>/.test(ss), '② 見本 p3: 「できていること — 継続」「改善・確認が必要」「今月の優先行動」の枠');
+        ok(/data-slotcard="summaryKeep">[\s\S]*?data-elk="summary"/.test(ss), '② 見本 p3: 枠の中身は総評の原文 (主たる掲載)');
+        const fd = seg('food');
+        ok(fd.includes('<h3>\u554f\u8a3a\u3067\u3067\u304d\u3066\u3044\u308b\u3053\u3068</h3>') && fd.includes('<h3>\u6539\u5584\u5019\u88dc</h3>'), '② 見本 p8: 「問診でできていること」「改善候補」の枠');
+        const hm = seg('health');
+        ok(/data-slotcard="hmRecords"><h3>\u5065\u5eb7\u7ba1\u7406\u306e\u8a18\u9332<\/h3>[\s\S]*?data-elk="lifestyle"/.test(hm) && /data-slotcard="hmNutrition"><h3>\u6804\u990a\u30fb\u6c34\u5206\u306e\u78ba\u8a8d<\/h3>[\s\S]*?data-elk="nutrients"/.test(hm), '② 見本 p16: 「健康管理の記録」「栄養・水分の確認」の枠に受領の健康管理習慣・栄養素の原文');
+      }
       ok(!/<h3>(すでに良い習慣|既にできていること|改善したいこと|継続したい習慣|確認・改善したい習慣)<\/h3><div class="lines">/.test(r.html), '② 追加指示: 情報表示欄を記入欄 (罫線) にしない');
       const sheets = [...r.html.matchAll(/<table class="check">([\s\S]*?)<\/table>/g)].map((x) => x[1]);
       const fixedRows = new Set<string>([...APPROVED.sheetDiet, ...APPROVED.sheetDietReview, ...APPROVED.sheetLife]);
