@@ -10,7 +10,7 @@ import { runLiveReportV2 } from '../../../lib/report-v2/live-run';
 import { S3Source } from '../../../lib/report-v2/s3-source';
 import { fillMissingPhotos, reportImageClient, runImageProbe } from '../../../lib/report-v2/image-probe';
 import { runSyntheticOnce } from '../../../lib/report-v2/synthetic-run';
-import { rerenderStored } from '../../../lib/report-v2/rerender';
+import { rerenderStored, storedSourceKind } from '../../../lib/report-v2/rerender';
 import { runReproduceOnce } from '../../../lib/report-v2/reproduce-run';
 import { preflightGate } from '../../../lib/report-v2/gemini-preflight';
 import { fillVisualsOnce, reviseStoredOnce } from '../../../lib/report-v2/chapter-revise';
@@ -128,12 +128,17 @@ export const GET: APIRoute = async ({request}) => {
   // 組版を変えた配備では、保存済みの報告書を組版だけ作り直す (文章・写真・グラフは再生成しない)。
   // 実データの見本再現 (発注者指示 2026-12-06): 固定した 1 受領世代を、コミットごとに 1 回だけ。
   // 先に本番キーで最小の 1 回 (患者データなし) を確かめ、200 のときだけ実データを生成する (429 で空振りしない)。
+  // 組版の作り直しは LLM を使わず安いので、改訂・見本再現・写真より先に毎回行う (後ろに置くと改訂が続く間ずっと止まる・2026-12-09 実障害)。
+  const rerendered = await rerenderStored(db, { limit: 3, sourceFor: async (r) => {
+    const kind = storedSourceKind(r.source_key);
+    return kind === 'synthetic' ? new MemorySource(buildSyntheticFiles()) : kind === 's3' ? new S3Source(r.diagnostic_user_id) : null;
+  } }).catch((e) => [{ status: 'failed', error: String(e).slice(0, 120) }]);
   const gate = await preflightGate(db, import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL)
     .catch((e) => ({ ok: false, result: null, cached: false, error: String(e).slice(0, 120) }));
   const reproduce = gate.ok
     ? await runReproduceOnce(db).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
     : { status: 'blocked_by_gemini_preflight', preflight_status: gate.result?.status ?? null };
-  if (['ready', 'needs_review', 'failed'].includes(String(reproduce.status))) return json({ ok: true, status: 'reproduce_ran', reproduce });
+  if (['ready', 'needs_review', 'failed'].includes(String(reproduce.status))) return json({ ok: true, status: 'reproduce_ran', reproduce, rerendered });
   // 保存済みの報告書を「必要な章だけ」改訂する (発注者指示 2026-12-06 P1)。原稿全体・写真は作り直さない。1 起動 1 件。
   const revised = gate.ok
     ? await reviseStoredOnce(db, {
@@ -145,7 +150,7 @@ export const GET: APIRoute = async ({request}) => {
         sourceFor: (uid) => new S3Source(uid),
       }).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
     : { status: 'blocked_by_gemini_preflight' };
-  if (['ready', 'needs_review', 'failed'].includes(String(revised.status))) return json({ ok: true, status: 'revise_ran', revised });
+  if (['ready', 'needs_review', 'failed'].includes(String(revised.status))) return json({ ok: true, status: 'revise_ran', revised, rerendered });
   // 写真・グラフが無い保存済みの報告書に、写真・グラフだけを足す (文章は作り直さない)。1 起動 1 件。
   const visualsFilled = gate.ok
     ? await fillVisualsOnce(db, {
@@ -157,10 +162,7 @@ export const GET: APIRoute = async ({request}) => {
         imageClient: async () => (await reportImageClient())?.client ?? null,
       }).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
     : { status: 'blocked_by_gemini_preflight' };
-  if (['ready', 'needs_review', 'failed'].includes(String(visualsFilled.status))) return json({ ok: true, status: 'visuals_filled', visualsFilled });
-  const rerendered = await rerenderStored(db, { limit: 3, sourceFor: async (r) =>
-    r.source_key.startsWith('synthetic:') ? new MemorySource(buildSyntheticFiles())
-      : r.source_key.startsWith('output/user/') || r.source_key.startsWith('reproduce:') ? new S3Source(r.diagnostic_user_id) : null }).catch((e) => [{ status: 'failed', error: String(e).slice(0, 120) }]);
+  if (['ready', 'needs_review', 'failed'].includes(String(visualsFilled.status))) return json({ ok: true, status: 'visuals_filled', visualsFilled, rerendered });
   const probe = await runImageProbe(db).catch((e) => ({ status: 'probe_error', error: String(e).slice(0, 120) }));
   const photos = probe.status === 'probe_ok'
     ? await fillMissingPhotos(db).catch((e) => ({ status: 'photo_fill_failed', error: String(e).slice(0, 120) }))

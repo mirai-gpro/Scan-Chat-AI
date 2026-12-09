@@ -38,6 +38,18 @@ export async function elithSourceFromSource(src: ReportSource, generation: strin
 
 export interface RerenderResult { id: string; sourceKey: string; status: 'rerendered' | 'failed' | 'lost' | 'source_unreadable'; references?: number; fullText?: Record<string, unknown>; refsFrom?: 'source' | 'kept'; error?: string }
 
+/**
+ * 保存済みの行の受領をどこから読むか。改訂版 (`revised:<版>:<元の source_key>`) は元の source_key で判断する
+ * (2026-12-09 実障害: revised: を読めず、改訂済みの報告書が全文掲載へ作り直されなかった)。
+ */
+export function storedSourceKind(sourceKey: string): 'synthetic' | 's3' | null {
+  let k = sourceKey;
+  while (/^revised:[^:]+:/.test(k)) k = k.replace(/^revised:[^:]+:/, '');
+  if (k.startsWith('synthetic:')) return 'synthetic';
+  if (k.startsWith('output/user/') || k.startsWith('reproduce:')) return 's3';
+  return null;
+}
+
 export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number }): Promise<RerenderResult[]> {
   // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
   const { data, error } = await db.from('report_v2_versions')
@@ -45,14 +57,16 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
     .order('updated_at', { ascending: false }).limit(50);
   if (error || !Array.isArray(data)) return [];
-  const ids = (data as { id: string; rv: string | null }[]).filter((r) => r.rv !== RENDER_VERSION).slice(0, opts.limit ?? 3).map((r) => r.id);
-  const todo: Row[] = [];
-  for (const id of ids) {
-    const one = await db.from('report_v2_versions').select('id,diagnostic_user_id,source_key,status,selected_generation,document,generation,updated_at').eq('id', id).maybeSingle();
-    if (one.data?.document) todo.push(one.data as Row);
-  }
+  // 受領を読めない行 (source_unreadable) は版を上げないので次の起動でも先頭に残る。そこで止まると後ろの行が
+  // 永久に作り直されない (2026-12-09 実障害) ので、作り直せた件数が limit に達するまで後ろの候補へ進む (試行は limit の 4 倍まで)。
+  const limit = opts.limit ?? 3;
+  const ids = (data as { id: string; rv: string | null }[]).filter((r) => r.rv !== RENDER_VERSION).slice(0, limit * 4).map((r) => r.id);
   const out: RerenderResult[] = [];
-  for (const row of todo) {
+  for (const id of ids) {
+    if (out.filter((r) => r.status === 'rerendered').length >= limit) break;
+    const one = await db.from('report_v2_versions').select('id,diagnostic_user_id,source_key,status,selected_generation,document,generation,updated_at').eq('id', id).maybeSingle();
+    if (!one.data?.document) continue;
+    const row = one.data as Row;
     try {
       const doc = row.document!;
       const gen = doc.selectedGeneration ?? row.selected_generation;
