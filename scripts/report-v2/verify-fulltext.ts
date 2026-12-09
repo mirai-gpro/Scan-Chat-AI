@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { buildSyntheticFiles, MemorySource, SYN_UID, type SyntheticFile } from '../../src/lib/report-v2/synthetic-fixture';
+import { APPROVED } from '../../src/lib/report-v2/approved-fixed';
+import { pickInfoSentences } from '../../src/lib/report-v2/info-slots';
 import { checkElithFullText, elithLines, extractElithSource, fullTextCheckMarkdown, removedOnlyMarkers, type ElithSource } from '../../src/lib/report-v2/elith-fulltext';
 import { checkElithPlacement, planElithLayout } from '../../src/lib/report-v2/elith-layout';
 import { stubTransport } from './stub-llm';
@@ -163,9 +165,16 @@ async function main() {
       ok(!!other && /class="fv"/.test(other) && !/class="badge"/.test(other), '② 見本 p6: 値はあるが基準範囲内の系統 (その他) には確認バッジを付けない');
       // 2026-12-09 残課題の一括解消: 見本の要素 (記録・すでに良い習慣・運動 2 枠・睡眠 2 枠・次の行動の原文) を戻した
       // 2026-12-09 最終仕様: Elith 原稿のある紙面に LLM の個別文を載せない (記録行は原稿に無いので出さない・枠は空欄で残す)
-      ok(!/class="track"/.test(cov), '② 最終仕様: 表紙の行動カードに LLM の「記録：」を載せない');
+      const tracks = [...cov.matchAll(/<p class="track">[^<]*?\uFF1A([^<]*)<\/p>/g)].map((x) => x[1]);
+      ok(tracks.length >= 1 && tracks.every((t) => Object.values(APPROVED.coverTrack).includes(t)), '② 追加指示: 表紙の「記録：」は見本の承認済み固定文だけ (LLM 文ではない)');
+      for (const slot of ['dietGood', 'exGood', 'exImprove', 'sleepKeep', 'sleepImprove'])
+        ok(!new RegExp(`data-unfilled="${slot}"`).test(r.html) || !pickInfoSentences(planElithLayout(src.sections), slot as never).length, `② 追加指示: 情報表示欄 ${slot} は Elith 原文があれば再掲し、無いときだけ未充足`);
+      ok(!/<h3>(すでに良い習慣|既にできていること|改善したいこと|継続したい習慣|確認・改善したい習慣)<\/h3><div class="lines">/.test(r.html), '② 追加指示: 情報表示欄を記入欄 (罫線) にしない');
       const sheets = [...r.html.matchAll(/<table class="check">([\s\S]*?)<\/table>/g)].map((x) => x[1]);
-      ok(sheets.length >= 3 && sheets.every((t) => [...t.matchAll(/<tr><td>([\s\S]*?)<\/td>/g)].every((c) => c[1] === '' || /^<span data-elc="[^"]+"[^>]*>[^<]+<\/span>$/.test(c[1]))), '② 見本 p17-19: チェックシート 3 枚・行は Elith の再掲 (data-elc) か空欄');
+      const fixedRows = new Set<string>([...APPROVED.sheetDiet, ...APPROVED.sheetDietReview, ...APPROVED.sheetLife]);
+      ok(sheets.length >= 4 && sheets.every((t) => [...t.matchAll(/<tr><td>([\s\S]*?)<\/td>/g)].every((c) => c[1] === '' || fixedRows.has(c[1]) || /^<span data-elc="[^"]+"[^>]*>[^<]+<\/span>$/.test(c[1]))),
+        '② 見本 p17-19: チェックシートの行は見本の承認済み定型項目か Elith の再掲 (data-elc) だけ');
+      ok(APPROVED.sheetDiet.every((t) => sheets.some((x) => x.includes(`<td>${t}</td>`))) && APPROVED.sheetLife.every((t) => sheets.some((x) => x.includes(`<td>${t}</td>`))), '② 見本 p17・p19: 食事・生活管理の定型項目がそろう');
       for (const [slot, t] of [['diet', 'すでに良い習慣'], ['exercise', '既にできていること'], ['exercise', '改善したいこと'], ['sleep', '継続したい習慣'], ['sleep', '確認・改善したい習慣']] as const)
         ok(seg(slot).includes(`<h3>${t}</h3>`), `② 見本: ${slot} ページに「${t}」の枠が残る`);
       const nb = f.match(/<p class="next">[\s\S]*?<\/p>/g) ?? [];

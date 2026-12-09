@@ -22,6 +22,8 @@ import { walkTexts } from '../../src/lib/report-v2/manuscript';
 import { renderReportV2 } from '../../src/lib/report-v2/render';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { L } from '../../src/lib/report-v2/labels';
+const escH = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+import { APPROVED, tplAiThisTime, tplBring, tplGeneticResult, tplLifestyle, tplNextValues, tplOtherDates, tplWellness } from '../../src/lib/report-v2/approved-fixed';
 import { classifyOpenAiError, openAiImageClient, openAiImageUsd } from '../../src/lib/report-v2/openai-image';
 import { safeImagePrompt, generatePhotos } from '../../src/lib/report-v2/visuals';
 import { fillMissingPhotos, probeDue, runImageProbe, statusAfterPhotos, PROBE_RETRY_MS } from '../../src/lib/report-v2/image-probe';
@@ -172,7 +174,7 @@ async function main() {
         ok(h2.includes('>Tect様<') && !/様様/.test(h2), `㉑ 宛名「${nm}」→「Tect様」(保存値は変えない)`);
         ok(d2.patientDisplay.name === nm, '㉑ 宛名の保存値は変えない');
       }
-      ok(html.includes('class="acts-intro"') && /class="acts-intro"><span class="elh" data-elh="abstract">/.test(html), '㉑ 表紙: Elith のアブストラクトを行動カードの型に置き、章名を導入欄に出す');
+      ok(html.includes(`class="acts-intro">${escH(APPROVED.coverIntro)}`) && /class="acts-intro">[^<]*<span class="elh-sep">[^<]*<\/span><span class="elh" data-elh="abstract">/.test(html), '㉑ 表紙: 承認済みの導入文に続けて Elith の章名を導入欄に出す');
       // 受領原稿が無い古い文書だけ LLM 原稿で組む (以下は LLM 組版の確認)
       const llmOnly = (d: typeof rOk.document) => ({ ...structuredClone(d!), elithText: [] as never[], legacyLlmLayout: true });
       ok(renderReportV2(llmOnly(rOk.document), {}).includes('class="acts-intro"'), '㉑ 受領原稿の無い文書: 表紙に 5 つの行動の導入 (LLM の文) を置く');
@@ -365,10 +367,19 @@ async function main() {
     ok(framed.length > 0 && framed.every((t) => !html.includes(escT(t.text))), `⑩ 最終仕様: 原稿があっても常設枠に LLM の文を載せない (${framed.length} 件とも非表示)`);
     { // 最終仕様の完成条件「不要な LLM 個別文 0」: 原稿があっても Elith 配置の紙面には LLM の文を 1 件も載せない (短い語の偶然一致は除く)
       const body = html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, '');
-      const leaked = walkTexts(r.document!.manuscript).filter(({ t }) => t.text && t.text.length >= 12 && body.includes(escT(t.text)));
+      // 承認済み固定文・定型テンプレート (approved-fixed.ts) と同じ形の文は LLM の漏れではない (偶然の一致) ので除く
+      const tplRes = [tplBring('\u0000', '\u0001'), tplNextValues(['\u0000']), tplWellness('\u0000', '\u0001'), tplOtherDates(['\u0000']), tplLifestyle('\u0000'), tplAiThisTime('\u0000', 1), tplGeneticResult('\u0000', 1, true), tplGeneticResult('\u0000', 1, false)]
+        .map((x) => new RegExp('^' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/1/g, '\\d+').replace(/[\u0000\u0001]/g, '.+') + '$'));
+      const approvedTexts = new Set(Object.values(APPROVED).flatMap((v) => typeof v === 'string' ? [v] : Array.isArray(v) ? v : Object.values(v as Record<string, string>)));
+      const isFixed = (x: string) => approvedTexts.has(x) || tplRes.some((re) => re.test(x));
+      const leaked = walkTexts(r.document!.manuscript).filter(({ t }) => t.text && t.text.length >= 12 && !isFixed(t.text) && body.includes(escT(t.text)));
       ok(leaked.length === 0, `⑩ 最終仕様: Elith 配置の紙面に LLM の原稿文が 0 件 (載っていた ${leaked.length}: ${leaked.slice(0, 3).map((x) => x.path).join(',')})`);
     }
-    ok(['\u3059\u3067\u306b\u826f\u3044\u7fd2\u6163', '\u65e2\u306b\u3067\u304d\u3066\u3044\u308b\u3053\u3068', '\u6539\u5584\u3057\u305f\u3044\u3053\u3068'].every((h) => html.includes(`<h3>${h}</h3><div class="lines">`)), '⑩ 最終仕様: 見本の常設枠は空欄の記入欄として残す');
+    { // 2026-12-09 追加指示: 見本の情報表示欄は記入欄にしない。Elith 原文の再掲 (data-elc) か、未充足 (data-unfilled) として枠を残す
+      const heads = ['\u3059\u3067\u306b\u826f\u3044\u7fd2\u6163', '\u65e2\u306b\u3067\u304d\u3066\u3044\u308b\u3053\u3068', '\u6539\u5584\u3057\u305f\u3044\u3053\u3068'];
+      ok(heads.every((h) => html.includes(`<h3>${h}</h3>`) && !html.includes(`<h3>${h}</h3><div class="lines">`)), '⑩ 追加指示: 見本の情報表示欄は記入欄にしない (枠は残す)');
+      ok(heads.every((h) => new RegExp(`<h3>${h}</h3>(?:<ul[^>]*><li[^>]*data-elc|</div>)`).test(html) || new RegExp(`data-unfilled="[^"]+"><h3>${h}</h3>`).test(html)), '⑩ 追加指示: 情報表示欄の中身は Elith 原文の再掲か、未充足の記録');
+    }
     const visible = html.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<[^>]+>/g, ' ');
     for (const w of ['S3', 'JSON', 'Elith', SYN_UID, 'report_text', 'needs_review', 'fact_id', 'stub:ok']) ok(!visible.includes(w), `⑩ 顧客の紙面に「${w}」を出さない`);
     for (const h of ['今月から始める', '今回の結果のポイント', 'AI疾病予測', '遺伝子検査', '気になる数値', '検査値の推移', '行動チェックシート① 食事', '参考資料']) ok(html.includes(h), `⑩ 章「${h}」がある`);
@@ -480,7 +491,7 @@ async function main() {
       ok(!!rq.generation.quality && rq.generation.checks?.coverage === 0 && rq.generation.checks?.accuracy === 0, '⑯ 品質採点と 3 つの検証件数を生成履歴に残す');
       const tiles = (rc.html ?? '').split('class="tile ').length - 1;
       ok(tiles >= 4 && (rc.html ?? '').includes(L.keyCheckupValues), '⑯ タイル・推移ページの範囲外一覧はプログラムの選定から組む');
-      ok((rc.html ?? '').includes(L.subFindings) && (rc.html ?? '').includes('class="refs"'), '⑯ 見本どおりの説明行と印刷される参考資料ページ');
+      ok((rc.html ?? '').includes(rc.html?.includes('data-elk') ? escH(APPROVED.sub.findings) : L.subFindings) && (rc.html ?? '').includes('class="refs"'), '⑯ 見本どおりの説明行と印刷される参考資料ページ');
       // 推移の向きの照合 (実例: 健診の eGFR は上昇しているのに「低下傾向」)
       const tm = JSON.parse(JSON.stringify(rc.document!.manuscript));
       tm.summary.improvements[0] = { ...tm.summary.improvements[0], text: 'eGFRが低下傾向にあるため、腎機能の推移を確認しましょう。' };
