@@ -74,8 +74,8 @@ export async function runReportV2(source: ReportSource, opt: RunOptions): Promis
     const g = fullTextGate(document, html);
     (trace as unknown as { elithFullText?: unknown }).elithFullText = g.summary;
     if (!g.check.ok) {
+      // 【2026-12-09 停止・発注者承認】記録だけ残し、これを理由に非公開 (needs_review) へ落とさない。
       trace.unresolved.push({ path: 'elithText', code: 'elith_fulltext_incomplete', source: 'program', message: JSON.stringify(g.summary) });
-      if (trace.status === 'complete_pending_approval') trace.status = 'needs_review';
     }
   }
   return { bundle, generation: trace, document, html, timings: t };
