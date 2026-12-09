@@ -356,9 +356,14 @@ async function main() {
     const shownTexts = walkTexts(r.document!.manuscript);
     const missing = shownTexts.filter(({ t }) => t.text && !htmlLlm.includes(escT(t.text)));
     ok(missing.length === 0, `⑩ 受領原稿の無い文書: LLM 原稿の全文が無改変で紙面に載る (欠け ${missing.length}: ${missing.slice(0, 3).map((x) => x.path).join(',')})`);
-    const dupLlm = [...r.document!.manuscript.summary.strengths, ...r.document!.manuscript.diet.focus, ...r.document!.manuscript.exercise.good, ...r.document!.manuscript.sleep.keep]
+    const dupLlm = [...r.document!.manuscript.summary.strengths, ...r.document!.manuscript.diet.focus]
       .filter((t) => t.text && html.includes(escT(t.text)));
     ok(dupLlm.length === 0, `⑩ 受領原稿のある章に LLM の言い換えを並べない (${dupLlm.length})`);
+    // 2026-12-09 発注者決定: 見本の常設枠 (すでに良い習慣・既にできていること/改善したいこと・継続/改善) は問診に基づく個別の文 (区分 C/D) として残す
+    const mm = r.document!.manuscript;
+    const framed = [...mm.diet.good, ...mm.exercise.good, ...mm.exercise.improve, ...mm.sleep.keep, ...mm.sleep.improve].filter((t) => t.text);
+    ok(framed.length > 0 && framed.every((t) => html.includes(escT(t.text))), `⑩ 見本の常設枠に問診に基づく項目を載せる (${framed.length} 件)`);
+    ok(/class="muted">[^<]*\u306e\u554f\u8a3a<\/p>/.test(html), '⑩ 問診に基づく枠に問診の実施日を添える');
     const visible = html.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<[^>]+>/g, ' ');
     for (const w of ['S3', 'JSON', 'Elith', SYN_UID, 'report_text', 'needs_review', 'fact_id', 'stub:ok']) ok(!visible.includes(w), `⑩ 顧客の紙面に「${w}」を出さない`);
     for (const h of ['今月から始める', '今回の結果のポイント', 'AI疾病予測', '遺伝子検査', '気になる数値', '検査値の推移', '行動チェックシート① 食事', '参考資料']) ok(html.includes(h), `⑩ 章「${h}」がある`);

@@ -49,6 +49,8 @@ const ul = (ts: EvidenceText[], tone: 'good' | 'warn') => {
   return xs.length ? `<ul class="dots ${tone}">${xs.map((t) => `<li>${esc(t.text)}</li>`).join('')}</ul>` : '';
 };
 const card = (title: string, inner: string) => (inner ? `<div class="card"><h3>${esc(title)}</h3>${inner}</div>` : '');
+/** 見本で常設の枠。中身が無い回も枠は残し、回答データが無いことを示す (中身は作らない)。 */
+const frame = (title: string, inner: string, src = '') => `<div class="card"><h3>${esc(title)}</h3>${inner ? `${inner}${src ? `<p class="muted">${esc(src)}</p>` : ''}` : `<p class="muted nodata">${esc(L.noInput)}</p>`}</div>`;
 const para = (t: EvidenceText | null | undefined) => (tx(t) ? `<p>${tx(t)}</p>` : '');
 const note = (s: string, tone: '' | 'warm' = '') => `<div class="note ${tone}">${esc(s)}</div>`;
 
@@ -67,7 +69,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-09e';
+export const RENDER_VERSION = 'render-2026-12-09f';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -170,6 +172,8 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const SUB_LABEL: Partial<Record<Slot, string>> = { diet: L.subDiet, summary: L.subSummary, findings: L.subFindings, food: L.subFood, menus: L.subMenu,
     fourweek: L.subFour, exercise: L.subEx, exercise2: L.subEx2, sleep: L.subSleep, alcohol: L.subAlc, health: L.subHm, refs: L.subRefs };
   /** 見本の要約欄に受領原稿の文を**そのまま**再掲する (data-elc = 再掲の印。全文照合の行には数えない)。 */
+  /** 問診に基づく枠の出典 (問診の実施日)。 */
+  const qSrc = doc.lifestyleDate ? `${jpDate(doc.lifestyleDate)}${L.questionnaire}` : '';
   const copyEl = (key: string, r: LineRef, tag: string, cls = '', text?: string) =>
     `<${tag}${cls ? ` class="${cls}"` : ''} data-elc="${attr(`${key}:${r.n}`)}">${esc(text ?? r.line.display)}</${tag}>`;
   const firstSentence = (t: string) => (t.match(/^[^\u3002]+\u3002/) ?? [t])[0];
@@ -200,6 +204,8 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     }
     // 見本の 5 つの行動 (食事・身体活動・休養・飲酒・検査結果)。アブストラクトに無い行動は、受領原稿の該当章の
     // 最初の文を**そのまま再掲**して枠を埋める (data-elc。文は作らない)。該当章が無ければその枠は出さない。
+    // 見本の「記録：」行 = 原稿の行動の記録項目 (テーマで対応。記録する対象だけを書いた項目で、助言は書き足さない)
+    const track = (th: string) => { const a = m.actions.find((x) => x.theme === th); return a && tx(a.tracking) ? `<p class="track">${esc(L.tracking)}${tx(a.tracking)}</p>` : ''; };
     const covered = new Set(groups.map((g) => themeOf(g.refs.map((r) => r.line.display).join(''))));
     const extra: { th: string; key: string; ref: LineRef }[] = [];
     const firstP = (x: Sub | undefined) => x?.body.find((r) => r.line.kind === 'p' || r.line.kind === 'li');
@@ -217,13 +223,13 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
       const th = themeOf(t); const ph = th ? (p[`act_${th}`] ?? p[th]) : undefined;
       const num = `<span class="num">${romans[i] ?? i + 1}</span>`;
       absCards.push(`<div class="act${total % 2 === 1 && i === total - 1 ? ' wide' : ''}${ph ? '' : ' nophoto'}">${ph ? `<div class="act-photo" style="background-image:url('${attr(ph)}')">${num}</div>` : ''}
-      <div class="act-b">${ph ? '' : num}${th ? `<h3>${esc((L as Record<string, string>)[`abs_${th}`] ?? '')}</h3>` : ''}${g.refs.map((r) => (r.line.kind === 'p' ? lineEl(g.key, r, 'p', 'abs') : bodyHtml(g.key, [r]))).join('')}</div></div>`);
+      <div class="act-b">${ph ? '' : num}${th ? `<h3>${esc((L as Record<string, string>)[`abs_${th}`] ?? '')}</h3>` : ''}${g.refs.map((r) => (r.line.kind === 'p' ? lineEl(g.key, r, 'p', 'abs') : bodyHtml(g.key, [r]))).join('')}${track(th)}</div></div>`);
     });
     extra.forEach((e, j) => {
       const i = groups.length + j; const ph = p[`act_${e.th}`] ?? p[e.th];
       const num = `<span class="num">${romans[i] ?? i + 1}</span>`;
       absCards.push(`<div class="act${total % 2 === 1 && i === total - 1 ? ' wide' : ''}${ph ? '' : ' nophoto'}">${ph ? `<div class="act-photo" style="background-image:url('${attr(ph)}')">${num}</div>` : ''}
-      <div class="act-b">${ph ? '' : num}<h3>${esc((L as Record<string, string>)[`abs_${e.th}`] ?? '')}</h3>${copyEl(e.key, e.ref, 'p', 'abs', firstSentence(e.ref.line.display))}</div></div>`);
+      <div class="act-b">${ph ? '' : num}<h3>${esc((L as Record<string, string>)[`abs_${e.th}`] ?? '')}</h3>${copyEl(e.key, e.ref, 'p', 'abs', firstSentence(e.ref.line.display))}${track(e.th)}</div></div>`);
     });
   }
   const nActs = E ? absCards.length : acts.length;
@@ -263,7 +269,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const weekCards = wg.map((g, i) => { const r = g.body.find((x) => x.line.kind === 'p'); return `<div class="wk"><b>${esc(L.week)} ${i + 1}</b>${r ? copyEl(weekSub!.key, r, 'span', '', firstSentence(r.line.display)) : ''}</div>`; }).join('');
     epages('diet', L.dietEyebrow, L.dietTitle, [
       full(`<div class="lead elead">${lead}</div>`),
-      ...(focusCard ? [half(focusCard)] : []),
+      full(`<div class="g2">${focusCard || frame(L.dietFocus, '')}${frame(L.dietGood, ul(m.diet.good, 'good'), qSrc)}</div>`),
       ...(foodCards ? [full(`<h2>${esc(L.foodHead)}</h2><div class="g3">${foodCards}</div>`)] : []),
       ...(weekCards ? [full(`<h2>${esc(L.monthPlan)}</h2><div class="g2 weeks">${weekCards}</div>`)] : []),
     ], { photo: p.diet, post: note(NOTICES.diet) });
@@ -337,15 +343,21 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const norm = (t: string) => t.replace(/[\s\-\u2010-\u2015\u30FC()\uFF08\uFF09]/g, '').toLowerCase();
     const curFacts = doc.facts.filter((f) => sourceKind(f) === 'HealthCheckupData' && f.testDate === pd.checkupDate && typeof f.value === 'number');
     const mv = E.subs.filter((x) => x.key === 'medical_visit');
-    const mvText = norm(mv.slice(0, 1).flatMap((x) => [x.heading, ...x.body]).filter((r): r is LineRef => !!r).map((r) => r.line.display).join(''));
     const cardF = (x: Sub) => {
       const t = norm([x.heading, ...x.body].filter((r): r is LineRef => !!r).map((r) => r.line.display).join(''));
       const fs2 = curFacts.filter((f) => t.includes(norm(f.name)));
       const out = fs2.some((f) => { const o = outOfRange(f); return o === 'high' || o === 'low'; });
-      const nextRef = mv.length && fs2.some((f) => mvText.includes(norm(f.name)));
+      // 次の行動 = 受領「医療受診の目安」で、基準範囲外の項目を名指ししている最初の文 (原文のまま再掲・作らない)
+      const outF = fs2.filter((f) => { const o = outOfRange(f); return o === 'high' || o === 'low'; });
+      let nextHit: { key: string; r: LineRef; t: string } | null = null;
+      for (const y of mv) for (const r of y.body) {
+        if (nextHit || (r.line.kind !== 'p' && r.line.kind !== 'li')) continue;
+        const t = r.line.display.match(/[^\u3002]+\u3002?/g)?.find((x) => outF.some((f) => norm(x).includes(norm(f.name))));
+        if (t) nextHit = { key: y.key, r, t };
+      }
       return `<div class="card find">${out ? `<span class="badge">${esc(L.check)}</span>` : ''}${x.heading ? lineEl(x.key, x.heading, 'h3') : ''}
         ${fs2.length ? `<p class="fv">${esc(fs2.map((f) => `${f.name} ${valueWithUnit(f)}`).join('\u3001'))}</p><p class="muted">${esc([`${srcName('HealthCheckupData')} ${jpDate(pd.checkupDate)}`, ...fs2.map((f) => refLabel(f)).filter(Boolean)].join('\uFF0F'))}</p>` : ''}
-        ${bodyHtml(x.key, x.body)}${nextRef ? `<p class="next">${esc(L.nextSee)}\u300C${esc(mv[0].sectionName)}\u300D${esc(L.nextSeeTail)}</p>` : ''}</div>`;
+        ${bodyHtml(x.key, x.body)}${nextHit ? `<p class="next">${esc(L.nextSee)}${copyEl(nextHit.key, nextHit.r, 'span', '', nextHit.t)}</p>` : ''}</div>`;
     };
     if (fs.length) epages('findings', L.findingsEyebrow, L.findingsTitle, fs.map((x) => (x.heading ? half(cardF(x)) : full(paras(x, x.body)))),
       { cls: 'findings', post: `${hiHtml ? `<div class="hi">${hiHtml}</div>` : ''}${note(NOTICES.findings)}` });
@@ -474,7 +486,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
       const names = x.body.filter((r) => r.line.kind === 'li').map((r) => (bodyOf(r.line).match(/^\*\*(.+?)\*\*/) ?? [])[1]).filter((n): n is string => !!n);
       return `<div class="strip">${copyEl(x.key, x.heading!, 'b')}<span data-elc="${attr(`${x.key}:names`)}">${esc(names.map((n) => n.replace(/\*\*/g, '')).join('\uFF0F'))}</span></div>`;
     }).join('');
-    epages('exercise', L.exEyebrow, L.exTitle, [...ex1, ...(strips ? [full(`<div class="strips">${strips}</div>`)] : [])], { photo: p.exercise, post: note(NOTICES.exercise) });
+    epages('exercise', L.exEyebrow, L.exTitle, [full(`<div class="g2">${frame(L.exGood, ul(m.exercise.good, 'good'), qSrc)}${frame(L.exImprove, ul(m.exercise.improve, 'warn'), qSrc)}</div>`), ...ex1, ...(strips ? [full(`<div class="strips">${strips}</div>`)] : [])], { photo: p.exercise, post: note(NOTICES.exercise) });
     const blks: Blk[] = [];
     for (const x of subsOf('exercise2')) {
       const terms = x.body.filter((r) => r.line.kind === 'li');
@@ -513,7 +525,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   if (E) {
     const tilesS = sleepFacts.length ? `<div class="tiles">${sleepFacts.slice(0, 3).map((l) => `<div class="tile ok"><span>${esc(l.question)}</span><b class="sm">${esc(l.answer)}</b><small>${esc(jpDate(doc.lifestyleDate))}${esc(L.questionnaire)}</small></div>`).join('')}</div>` : '';
     const sac = checkItems(m.sleep.actions ?? []);
-    epages('sleep', L.sleepEyebrow, L.sleepTitle, [...subsOf('sleep').flatMap(bracketBlocks), ...(sac ? [full(`<h2>${esc(L.sleepActions)}</h2>${sac}`)] : [])], { photo: p.sleep, pre: tilesS, post: note(NOTICES.lifestyleSelfReport) });
+    epages('sleep', L.sleepEyebrow, L.sleepTitle, [full(`<div class="g2">${frame(L.sleepKeep, ul(m.sleep.keep, 'good'), qSrc)}${frame(L.sleepImprove, ul(m.sleep.improve, 'warn'), qSrc)}</div>`), ...subsOf('sleep').flatMap(bracketBlocks), ...(sac ? [full(`<h2>${esc(L.sleepActions)}</h2>${sac}`)] : [])], { photo: p.sleep, pre: tilesS, post: note(NOTICES.lifestyleSelfReport) });
   } else pages.push(page(L.sleepEyebrow, L.sleepTitle, m.sleep.lead,
     `${sleepFacts.length ? `<div class="tiles">${sleepFacts.slice(0, 3).map((l) => `<div class="tile ok"><span>${esc(l.question)}</span><b class="sm">${esc(l.answer)}</b><small>${esc(jpDate(doc.lifestyleDate))}${esc(L.questionnaire)}</small></div>`).join('')}</div>` : ''}
     <div class="g2">${card(L.sleepKeep, ul(m.sleep.keep, 'good'))}${card(L.sleepImprove, ul(m.sleep.improve, 'warn'))}</div>
@@ -621,15 +633,16 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
 const FIT_JS = `(function(){
 function fit(){var b=document.body,w=b.style.width;
 var mm=document.createElement('div');mm.style.height='269mm';b.appendChild(mm);var lim=mm.getBoundingClientRect().height-Math.round(mm.getBoundingClientRect().height*0.025);mm.style.height='296.5mm';var clim=mm.getBoundingClientRect().height;b.removeChild(mm);
-var ok=true,n=0;
+var ok=true,n=0;var isNote=function(c){return c.matches('.note')||(c.children.length===1&&c.firstElementChild.matches('.note'));};
 document.querySelectorAll('section.page[data-cont]').forEach(function(c){var q=c.previousElementSibling;while(q&&q.hasAttribute('data-cont'))q=q.previousElementSibling;var f=q&&(q.querySelector('.flow')||q.querySelector('.acts')),cf=c.querySelector('.flow')||c.querySelector('.acts');if(f&&cf)while(cf.firstChild)f.appendChild(cf.firstChild);c.parentNode.removeChild(c);});
 document.querySelectorAll('section.page .flow').forEach(function(f){var p=f.closest('section.page');b.style.width='186mm';var over=function(x){return x.getBoundingClientRect().height>lim;};
 while(over(p)&&f.children.length>1){var np=p.cloneNode(false);np.setAttribute('data-cont','');np.classList.remove('fit1','fit2','fit3');
 [].forEach.call(p.children,function(ch){if(ch.matches('.preview-banner,header.ph,p.eyebrow,h1'))np.appendChild(ch.cloneNode(true));});
 var nf=document.createElement('div');nf.className='flow';np.appendChild(nf);p.parentNode.insertBefore(np,p.nextSibling);
 while(over(p)&&f.children.length>1)nf.insertBefore(f.lastElementChild,nf.firstChild);
-while(f.children.length>1&&f.lastElementChild.classList.contains('kn'))nf.insertBefore(f.lastElementChild,nf.firstChild);p=np;f=nf;}});
-document.querySelectorAll('section.page').forEach(function(p){p.classList.remove('fit1','fit2','fit3');var cov=p.classList.contains('cover');if(p.querySelector('.flow')){b.style.width='186mm';if(p.getBoundingClientRect().height>lim)ok=false;n++;return;}
+while(f.children.length>1&&f.lastElementChild.classList.contains('kn'))nf.insertBefore(f.lastElementChild,nf.firstChild);
+if(f.children.length>1&&[].every.call(nf.children,isNote))nf.insertBefore(f.lastElementChild,nf.firstChild);p=np;f=nf;}});
+document.querySelectorAll('section.page').forEach(function(p){p.classList.remove('fit1','fit2','fit3');var cov=p.classList.contains('cover');if(p.querySelector('.flow')){b.style.width='186mm';['fit1','fit2','fit3'].forEach(function(c){if(p.getBoundingClientRect().height>lim)p.classList.add(c);});if(p.getBoundingClientRect().height>lim)ok=false;n++;return;}
 b.style.width=cov?'210mm':'186mm';
 var over=function(){if(!cov)return p.getBoundingClientRect().height>lim;var fi=p.querySelector('.fine'),ft=p.querySelector('.cover-foot');return p.scrollHeight>clim+1||!!(fi&&ft&&fi.getBoundingClientRect().bottom>ft.getBoundingClientRect().top+1);};
 ['fit1','fit2','fit3'].forEach(function(c){if(over())p.classList.add(c);});
