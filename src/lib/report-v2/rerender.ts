@@ -67,6 +67,7 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
   const { data, error } = await db.from('report_v2_versions')
     .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version,fc:generation->rerenderFail->>code')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
+    .not('source_key', 'like', 'image-probe:%') // 画像の疎通確認の記録 (報告書ではない)
     .order('updated_at', { ascending: false }).limit(1000);
   if (error || !Array.isArray(data)) return [];
   // 受領を読めない行・作り直せない行は版を上げないので次の起動でも先頭に残る。そこで止まると後ろの行が

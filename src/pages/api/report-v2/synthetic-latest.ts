@@ -113,6 +113,7 @@ async function fullTextSummary(sb: any) {
   const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
     .select('diagnostic_user_id,source_key,status,completed_at,rv:document->>renderVersion,ft:generation->elithFullText,gs:generation->>status,un:generation->unresolved,rr:generation->rerenders,rf:generation->rerenderFail')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null).not('source_key', 'like', 'synthetic:%')
+    .not('source_key', 'like', 'image-probe:%') // 画像の疎通確認の記録は報告書ではないので数えない
     .order('completed_at', { ascending: false }).limit(500);
   if (error || !Array.isArray(data)) return res({ status: 'lookup_failed' }, 503);
   const receiptOf = (k: string) => k.replace(/^revised:[^:]+:/, '').replace(/^reproduce:[^:]+:/, '');
