@@ -83,8 +83,8 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
       const now = new Date().toISOString();
       const rr = [...(((row.generation as { rerenders?: unknown[] } | null)?.rerenders) ?? []),
         { at: now, render_version: RENDER_VERSION, references: doc.references.length, refs_from: refs ? 'source' : 'kept', elith_fulltext: gate.summary }].slice(-10);
-      // 1 行でも欠け・変わっていれば公開しない (needs_review)
-      const status = gate.check.ok ? row.status : 'needs_review';
+      // 【2026-12-09 停止・発注者承認】全文照合の結果は記録だけ。公開状態 (status) は変えない。
+      const status = row.status;
       const upd = await db.from('report_v2_versions').update({ html, document: doc, status, generation: { ...(row.generation ?? {}), rerenders: rr, elithFullText: gate.summary }, updated_at: now })
         .eq('id', row.id).eq('updated_at', row.updated_at).select('id').maybeSingle();
       if (upd.error) throw new Error(String(upd.error.message ?? upd.error).slice(0, 200));

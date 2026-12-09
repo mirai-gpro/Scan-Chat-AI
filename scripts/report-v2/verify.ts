@@ -633,9 +633,13 @@ async function main() {
       ok(rr2.filter((x) => x.status === 'source_unreadable').length === 3 && rr2.filter((x) => x.status === 'rerendered').map((x) => x.id).join() === 'ok1,ok2',
         `⑲ 受領を読めない行が先頭に並んでも、後ろの行の作り直しを止めない (${rr2.map((x) => x.id + ':' + x.status).join(',')})`);
       const wsrc = readFileSync('src/pages/api/cron/report-v2-worker.ts', 'utf8');
-      ok(wsrc.indexOf('rerenderStored(') > 0 && wsrc.indexOf('rerenderStored(') < wsrc.indexOf('runReproduceOnce(db)') && wsrc.indexOf('rerenderStored(') < wsrc.indexOf('reviseStoredOnce(db'),
-        '⑲ 組版の作り直しは改訂・見本再現より先に毎回走る (改訂が続く間に止まらない)');
-      ok(/storedSourceKind\(r\.source_key\)/.test(wsrc), '⑲ worker は storedSourceKind で受領の読み先を決める');
+      // 2026-12-09 停止 (発注者承認): worker は保存済み報告書を自動で作り直さない・作り直しは公開状態を変えない
+      ok(!/rerenderStored\(/.test(wsrc), '⑲ 停止: worker は rerenderStored を呼ばない (自動作り直し停止)');
+      ok(rows2.filter((r: any) => r.id.startsWith('ok')).every((r: any) => r.status === 'ready'), '⑲ 停止: 作り直しで公開状態 (status) を変えない');
+      ok(!/(status\s*[:=]|\?)\s*[^\n;]*'needs_review'/.test(readFileSync('src/lib/report-v2/rerender.ts', 'utf8').replace(/\/\/.*$/gm, '').replace(/\.in\('status'[^)]*\)/g, '')), '⑲ 停止: rerender は needs_review を書かない');
+      const psrc = readFileSync('src/lib/report-v2/pipeline.ts', 'utf8');
+      const gi = psrc.indexOf('elith_fulltext_incomplete');
+      ok(gi > 0 && !/trace\.status\s*=\s*'needs_review'/.test(psrc.slice(gi - 400, gi + 300)), '⑲ 停止: 全文照合 FAIL を理由に needs_review へ落とさない (記録だけ)');
     }
     {
       // ⑳ 実データの見本再現 (reproduce-run / reproduce-compare): 指摘は列挙だけ・分類つき・集計口は本文を出さない

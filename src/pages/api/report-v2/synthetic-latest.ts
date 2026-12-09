@@ -111,14 +111,15 @@ async function liveSummary(sb: any, daysRaw: number) {
 async function fullTextSummary(sb: any) {
   const res = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
-    .select('diagnostic_user_id,source_key,status,completed_at,rv:document->>renderVersion,ft:generation->elithFullText')
+    .select('diagnostic_user_id,source_key,status,completed_at,rv:document->>renderVersion,ft:generation->elithFullText,gs:generation->>status,un:generation->unresolved,rr:generation->rerenders')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null).not('source_key', 'like', 'synthetic:%')
     .order('completed_at', { ascending: false }).limit(500);
   if (error || !Array.isArray(data)) return res({ status: 'lookup_failed' }, 503);
   const receiptOf = (k: string) => k.replace(/^revised:[^:]+:/, '').replace(/^reproduce:[^:]+:/, '');
   const seen = new Set<string>();
-  const rows: { status: string; rv: string | null; ft: Record<string, number | boolean> | null }[] = [];
-  for (const r of data as { diagnostic_user_id: string; source_key: string; status: string; rv: string | null; ft: Record<string, number | boolean> | null }[]) {
+  type Row = { status: string; rv: string | null; ft: Record<string, number | boolean> | null; gs: string | null; un: { code?: string }[] | null; rr: { render_version?: string }[] | null };
+  const rows: Row[] = [];
+  for (const r of data as (Row & { diagnostic_user_id: string; source_key: string })[]) {
     const k = `${r.diagnostic_user_id}|${receiptOf(r.source_key)}`;
     if (seen.has(k)) continue; seen.add(k); rows.push(r);
   }
@@ -130,6 +131,12 @@ async function fullTextSummary(sb: any) {
     pass: checked.filter((r) => r.ft!.ok === true).length, fail: checked.filter((r) => r.ft!.ok !== true).length,
     not_yet: rows.filter((r) => !(r.ft && typeof r.ft.ok === 'boolean')).length,
     old_render: rows.filter((r) => r.rv !== RENDER_VERSION).length, needs_review: rows.filter((r) => r.status === 'needs_review').length,
+    // 2026-12-09 停止前後の記録 (件数だけ)。復旧の判断材料で、ここからは何も変えない。
+    by_render_version: rows.reduce((a, r) => { const k = r.rv ?? 'none'; a[k] = (a[k] ?? 0) + 1; return a; }, {} as Record<string, number>),
+    rerendered_rows: rows.filter((r) => Array.isArray(r.rr) && r.rr.length > 0).length,
+    rerendered_by_version: rows.reduce((a, r) => { for (const x of Array.isArray(r.rr) ? r.rr : []) { const k = String(x?.render_version ?? 'unknown'); a[k] = (a[k] ?? 0) + 1; } return a; }, {} as Record<string, number>),
+    hidden_by_rerender_gate: rows.filter((r) => r.status === 'needs_review' && r.gs === 'complete_pending_approval' && r.ft?.ok === false).length,
+    hidden_by_pipeline_gate: rows.filter((r) => r.status === 'needs_review' && Array.isArray(r.un) && r.un.length > 0 && r.un.every((u) => u?.code === 'elith_fulltext_incomplete')).length,
     totals: { textLines: n('textLines'), shown: n('shown'), missing: n('missing'), altered: n('altered'), outOfOrder: n('outOfOrder'), duplicated: n('duplicated'),
       urlsExpected: n('urlsExpected'), urlsShown: n('urlsShown'), undisplayedKeys: n('undisplayed_keys'), headingsMissing: n('headings_missing') },
   });
