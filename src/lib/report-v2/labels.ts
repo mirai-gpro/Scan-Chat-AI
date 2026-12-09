@@ -53,6 +53,10 @@ export const L = {
   findingsEyebrow: 'CHECKUP · RESULTS & ACTIONS',
   findingsTitle: '気になる数値と、次にとる行動',
   check: '確認',
+  /** 表紙: 受領のアブストラクトの段落ごとの欄名 (段落の書き出しの語)。 */
+  abs_diet: '食事', abs_exercise: '身体活動', abs_sleep: '休養', abs_alcohol: '飲酒', abs_checkup: '検査結果',
+  /** 気になる数値: 次の行動欄 (受領の「医療受診の目安」への案内だけ。行動の文は作らない)。 */
+  nextSee: '次の行動｜', nextSeeTail: 'をご確認ください',
   trendEyebrow: 'HEALTH DATA · HISTORY',
   trendTitle: '検査値の推移と見方',
   bloodTest: '血液検査：',

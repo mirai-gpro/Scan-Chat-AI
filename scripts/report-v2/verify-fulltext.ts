@@ -38,12 +38,12 @@ function withReport(mut: (r: Record<string, any>) => void): SyntheticFile[] {
 const VARIANTS: Record<string, (r: Record<string, any>) => void> = {
   base: () => {},
   menus18: (r) => {
-    r.diet = { section_name: '食事', actual_chars: 9999, text: r.diet.text + '\n\n### おすすめメニュー 18 選\n\n' + menus(18)
-      + '\n\n### ストレス対策\n\n- 深呼吸: 4 秒吸って 6 秒吐く呼吸を 5 回くり返します。\n- 散歩: 昼休みに 10 分外を歩きます。\n- 入浴: 38〜40℃のお湯に 15 分つかります。\n\n> 同じ文が 2 回出ても削らない\n> 同じ文が 2 回出ても削らない\n\n---\n\n単独の * 記号と **閉じていない強調 もそのまま。' };
+    r.diet = { section_name: '食事', actual_chars: 9999, text: r.diet.text + '\n\n### 3. 具体的なメニュー例\n\n' + menus(18)
+      + '\n\n### 6. 続け方と注意点\n\n- 深呼吸: 4 秒吸って 6 秒吐く呼吸を 5 回くり返します。\n- 散歩: 昼休みに 10 分外を歩きます。\n- 入浴: 38〜40℃のお湯に 15 分つかります。\n\n> 同じ文が 2 回出ても削らない\n> 同じ文が 2 回出ても削らない\n\n---\n\n単独の * 記号と **閉じていない強調 もそのまま。' };
   },
   large: (r) => {
     for (const k of Object.keys(r)) if (r[k] && typeof r[k] === 'object' && typeof r[k].text === 'string') r[k].text = [r[k].text, r[k].text, r[k].text].join('\n\n');
-    r.diet.text += '\n\n## メニュー 30 品\n\n' + menus(30);
+    r.diet.text += '\n\n### 具体的なメニュー例\n\n' + menus(30);
     r.nutrients.text += '\n\n#### 小見出し\n\n本文 A。\n\n##### さらに小さい見出し\n\n本文 B。https://example.org/a?b=1&c=2';
   },
   // 実際の受領の形 (2026-12-05 受領と同じ書式。文章は合成): 番号つき小見出し・【】の行・**名前**：説明 の箇条書き
@@ -55,7 +55,43 @@ const VARIANTS: Record<string, (r: Record<string, any>) => void> = {
     r.exercise = { section_name: '運動アドバイス', actual_chars: 1, text: ['### 1. 運動の目的と現在地', '', '合成の現在地です。', '', '### 2. 有酸素運動', '', '合成の導入です。', '', '- **ウォーキング**：合成の説明です。', '- **速歩**：合成の説明です。', '', '合成の結びです。'].join('\n') };
     r.lifestyle = { section_name: 'ライフスタイル総合', actual_chars: 1, text: ['合成の前置きです。', '', '### 1. 飲酒習慣', '', '【現状評価】', '合成の評価です。', '', '【行動提案】', '合成の提案です。', '', '### 6. 健康管理習慣', '', '【現状評価】', '合成の評価です。'].join('\n') };
   },
+  // 受領の実書式と同じ小見出しの並び (2026-12-05 受領の見出しだけを写した。本文は合成)
+  realshape: (r) => {
+    const sec = (name: string, heads: string[], body: (h: string, i: number) => string) => ({ section_name: name, actual_chars: 1, text: heads.map((h, i) => `### ${h}\n\n${body(h, i)}`).join('\n\n') });
+    const plain = (h: string) => `${h}についての合成の本文です。`;
+    r.abstract = { section_name: 'アブストラクト', actual_chars: 1, text: '食事については、合成の段落です。\n\n身体活動については、合成の段落です。\n\n休養については、合成の段落です。' };
+    r.summary = sec('総評', ['1. 現在の健康状態', '2. これまでの変化と生活習慣', '3. 健康管理で大切にしたいこと', '4. これからの進め方'], plain);
+    r.blood_analysis = sec('検査値フィードバック', ['腎機能', '糖代謝', '脂質代謝', '尿酸', '肝機能', '血球', 'その他'],
+      (h) => h === '糖代謝' ? '空腹時血糖についての合成の本文です。' : h === '尿酸' ? '尿酸についての合成の本文です。' : h === 'その他' ? 'BMIと腹囲についての合成の本文です。' : plain(h));
+    r.diet = sec('食事アドバイス', ['1. 食事改善の目的', '2. 食材の選び方', '3. 具体的なメニュー例', '4. 1か月の食事改善プラン', '5. コンビニ・外食での選び方', '6. 続け方と注意点'],
+      (h, i) => i === 1 ? '【主食】\n合成の主食です。\n\n【主菜】\n合成の主菜です。\n\n【副菜】\n合成の副菜です。' : i === 2 ? '【和定食】\n- **合成の一皿**：合成の説明です。'
+        : i === 3 ? '【第1週】\n合成の第1週です。\n\n【第2週】\n合成の第2週です。\n\n【第3週】\n合成の第3週です。\n\n【第4週】\n合成の第4週です。' : plain(h));
+    r.exercise = sec('運動アドバイス', ['1. 運動の目的と現在地', '2. 有酸素運動', '3. 筋力を維持する運動', '4. 日常活動・疲労をためない動き', '5. 安全に続けるポイント'],
+      (h, i) => i === 0 ? plain(h) : `- **${h.slice(3)}の例**：合成の説明です。`);
+    r.sleep = sec('睡眠・ストレス管理', ['1. 睡眠の質を整える', '2. ストレス対処法', '3. 個別コンディションの確認と記録', '4. 生活リズムを整える'], plain);
+    r.lifestyle = sec('ライフスタイル総合', ['1. 飲酒習慣', '2. 喫煙習慣', '3. 仕事中の過ごし方', '4. 通勤・移動の活かし方', '5. 余暇の充実と社会的なつながり', '6. 健康管理習慣'],
+      () => '【現状評価】\n合成の評価です。\n\n【行動提案】\n合成の提案です。');
+    r.medical_visit = sec('医療受診の目安', ['1. 最優先の所見とその理由', '2. まず確認すること', '3. 相談先とタイミング', '4. 相談時の準備と確認後の進め方'],
+      (h, i) => i === 0 ? '空腹時血糖が基準値を上回っています (合成)。' : plain(h));
+    r.nutrients = sec('必要とする栄養素/サプリ情報', ['1. 優先栄養素と理由', '2. 摂取状況を確認するポイント', '3. 補給方法'], plain);
+  },
 };
+/**
+ * 見本 21 ページ (Tect様 A4 見本 20261205) のどのページに載るかの期待値。対応表 (SECTION_RULES) から作らず、
+ * 見本の章立てを見て手で書いた独立の仕様 (表を書き換えても、この期待値と食い違えば落ちる)。
+ */
+const SAMPLE_SPEC: [string, string, string][] = [
+  ['summary', '1. 現在の健康状態', 'summary'], ['summary', '4. これからの進め方', 'summary'],
+  ['blood_analysis', '腎機能', 'findings'], ['blood_analysis', 'その他', 'findings'],
+  ['diet', '1. 食事改善の目的', 'diet'], ['diet', '2. 食材の選び方', 'food'], ['diet', '3. 具体的なメニュー例', 'menus'],
+  ['diet', '4. 1か月の食事改善プラン', 'fourweek'], ['diet', '5. コンビニ・外食での選び方', 'fourweek'], ['diet', '6. 続け方と注意点', 'fourweek'],
+  ['exercise', '1. 運動の目的と現在地', 'exercise'], ['exercise', '2. 有酸素運動', 'exercise2'], ['exercise', '3. 筋力を維持する運動', 'exercise2'],
+  ['exercise', '4. 日常活動・疲労をためない動き', 'exercise2'], ['exercise', '5. 安全に続けるポイント', 'exercise2'],
+  ['sleep', '1. 睡眠の質を整える', 'sleep'], ['sleep', '4. 生活リズムを整える', 'sleep'],
+  ['lifestyle', '1. 飲酒習慣', 'alcohol'], ['lifestyle', '2. 喫煙習慣', 'alcohol'], ['lifestyle', '3. 仕事中の過ごし方', 'alcohol'],
+  ['lifestyle', '4. 通勤・移動の活かし方', 'alcohol'], ['lifestyle', '5. 余暇の充実と社会的なつながり', 'alcohol'], ['lifestyle', '6. 健康管理習慣', 'health'],
+  ['medical_visit', '1. 最優先の所見とその理由', 'health'], ['nutrients', '3. 補給方法', 'health'],
+];
 const EXPECT_SLOT: Record<string, [string, RegExp, string][]> = {
   shaped: [['diet', /食事改善の目的|目的の段落/, 'diet'], ['diet', /主食|主菜/, 'food'], ['diet', /和定食|洋定食/, 'menus'], ['diet', /第1週|第2週|1か月|導入/, 'fourweek'],
     ['diet', /共通ルール|続け方/, 'fourweek'], ['exercise', /現在地/, 'exercise'], ['exercise', /有酸素|ウォーキング|速歩|結び/, 'exercise2'], ['lifestyle', /飲酒|前置き/, 'alcohol'], ['lifestyle', /健康管理/, 'health']],
@@ -104,6 +140,30 @@ async function main() {
       ok(r.html.includes('鶏肉、しめじ、ごぼう、青菜を米と一緒に炊き上げた、出汁の風味を楽しめる一品です。'), '② 指摘の例文 (炊き込みご飯の説明) が 1 文字も欠けずに載る');
       ok(c.sections.find((s) => s.key === 'diet')!.duplicated.length === 0 && (r.html.match(/同じ文が 2 回出ても削らない/g) ?? []).length === 2, '② 原稿に 2 回ある文は 2 回とも載る (重複排除しない)');
     }
+    if (name === 'realshape') {
+      const plan = planElithLayout(src.sections);
+      for (const [key, head, slot] of SAMPLE_SPEC) {
+        const sub = plan.subs.find((x) => x.key === key && x.heading?.line.display === head);
+        ok(sub?.slot === slot, `② 見本どおりの配置: ${key}「${head}」→ ${slot} (実際 ${sub?.slot ?? 'なし'})`);
+      }
+      const seg = (slot: string) => { const i = r.html!.search(new RegExp(`<section class="page[^"]*"[^>]*data-slot="${slot}"`)); return i < 0 ? '' : r.html!.slice(i, r.html!.indexOf('<section class="page', i + 10) >>> 0); };
+      const f = seg('findings');
+      ok(/class="badge"/.test(f) && /class="fv"/.test(f), '② 見本 p6: 基準外の検査値がある系統のカードに「確認」バッジと値の行が出る');
+      ok(/class="next"/.test(f), '② 見本 p6: 医療受診の目安が名指しした項目のカードに次の行動の枠が出る');
+      ok(/class="note strong"/.test(seg('summary')), '② 見本 p3: 総評の最後の小見出しを強調の枠に置く');
+      ok(/class="card[^"]*"/.test(seg('diet')) && /class="[^"]*\bweeks\b/.test(seg('diet')) && /class="[^"]*\bg3\b/.test(seg('diet')), '② 見本 p2: 見直したいこと・食材・1か月の要素が残る');
+      ok(/class="[^"]*\bw4\b/.test(seg('fourweek')) && /class="[^"]*\bchecks\b/.test(seg('fourweek')), '② 見本 p11: 週のカードとチェック欄が残る');
+      ok(/class="[^"]*\bstrips\b/.test(seg('exercise')), '② 見本 p12: 運動種目の帯が残る');
+      const cov = seg('cover');
+      ok((cov.match(/class="act[ "]/g) ?? []).length === 5 && /<em>5<\/em>/.test(cov), '② 見本 p1: 5 つの行動 (足りない飲酒・検査結果は受領原稿の該当章を再掲して埋め、件数を減らさない)');
+      ok(/data-elc="lifestyle:/.test(cov) && /data-elc="medical_visit:/.test(cov), '② 見本 p1: 追加した行動は受領原稿の再掲 (data-elc) で、文を作らない');
+      ok(/class="muted">\u5065\u8a3a /.test(f), '② 見本 p6: 値の行に出典 (健診) と検査日を添える');
+      const cards = f.split('<div class="card find').slice(1);
+      const other = cards.find((x) => x.includes('\u305d\u306e\u4ed6'));
+      ok(!!other && /class="fv"/.test(other) && !/class="badge"/.test(other), '② 見本 p6: 値はあるが基準範囲内の系統 (その他) には確認バッジを付けない');
+      const copies = (r.html.match(/data-elc="/g) ?? []).length;
+      ok(copies > 0 && c.ok && c.sections.every((x) => x.duplicated.length === 0), `② 見本の要約欄の写し (data-elc ${copies} 件) は重複として数えない`);
+    }
     results[name] = { html: r.html, src, check: c };
   }
 
@@ -131,9 +191,24 @@ async function main() {
     ok(!checkElithPlacement(shSrc.sections, shHtml.replace(/data-slot="menus"/g, 'data-slot="sleep"')).ok, '③ メニューを別のページに置くと配置違いで FAIL');
     ok(!checkElithPlacement(shSrc.sections, shHtml.replace('<section class="page" data-slot="refs"', '<section class="page elith-full" data-slot="refs"')).ok, '③ 末尾に全文の付録ページを足すと FAIL');
     // 対応表に無い章が来たら紙面を作らない (黙って捨てない)
-    let unknownErr = '';
-    try { await buildHtml(withReport((r) => { r.extra_tips = { section_name: '追加の助言', text: '本文 A。' }; })); } catch (e) { unknownErr = String(e); }
-    ok(/elith_unknown_section:extra_tips/.test(unknownErr), '③ 対応表に無い章 (extra_tips) は例外で止める');
+    let llmCalls = 0;
+    const counting = (t: ReturnType<typeof stubTransport>) => ({ model: t.model, calls: t.calls, generate: (s: string, u: string, sc: unknown) => { llmCalls++; return t.generate(s, u, sc); } });
+    const run = (files: SyntheticFile[]) => runReportV2(new MemorySource(files), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS as never, displayName: 'テスト', synthetic: true,
+      now: () => new Date('2026-12-09T00:00:00Z'), llm: counting(stubTransport('ok')) });
+    const u1 = await run(withReport((r) => { r.extra_tips = { section_name: '追加の助言', text: '本文 A。' }; }));
+    ok(u1.generation.status === 'generation_failed' && /elith_unknown_section:extra_tips/.test(String(u1.generation.error)) && !u1.html && llmCalls === 0,
+      '③ 対応表に無い章 (extra_tips) は LLM を呼ばずに生成失敗で止める');
+    const u2 = await run(withReport((r) => { r.diet.text += '\n\n### 9. 季節の特別コラム\n\n本文 C。'; }));
+    ok(u2.generation.status === 'generation_failed' && /elith_unknown_heading:diet/.test(String(u2.generation.error)) && !u2.html && llmCalls === 0,
+      '③ 対応表に無い小見出しは推測で置かず生成失敗で止める');
+    const u3 = await run(withReport((r) => { r.diet.text = '### 3. 具体的なメニュー例\n\n本文。\n\n### 1. 食事改善の目的\n\n本文。'; }));
+    ok(u3.generation.status === 'generation_failed' && /elith_heading_out_of_order/.test(String(u3.generation.error)) && llmCalls === 0, '③ 見本の順序に逆行する小見出しは止める');
+    const noElith = buildSyntheticFiles().filter((f) => !(f.side === 'output' && /report_text\.json$/.test(f.relativeKey)));
+    const u4 = await run(noElith);
+    ok(u4.generation.status === 'generation_failed' && u4.generation.error === 'elith_source_missing' && !u4.html && llmCalls === 0,
+      '③ Elith 受領原稿が無ければ LLM の紙面へ切り替えず生成失敗で止める');
+    const u5 = await run(withReport(VARIANTS.base));
+    ok(!!u5.html && llmCalls > 0, '③ (対照) 正常な受領では同じ数え方で LLM 呼び出しが数えられる');
   }
 
   // ④ PDF (任意): PDF の文字と照合・ページ番号・はみ出し

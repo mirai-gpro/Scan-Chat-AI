@@ -3,11 +3,11 @@
  * (2026-12-09 発注者指示「JSONの全文を、見本の該当項目・カードに欠落なく配置」)。
  *
  * - 文字は 1 文字も変えない。行ごとに `data-elk`(章キー) / `data-ell`(行番号) を付け、`checkElithFullText` が全行を照合する。
- * - 配置は対応表 (`SECTION_SLOTS` と `subSlot`) だけで決まる。見本のページ構成・カードの型は変えない。
+ * - 配置は対応表 (`SECTION_RULES`) だけで決まる。見本のページ構成・カードの型は変えない。
  *   1 ページに入らない分は同じデザインのまま次のページへ流れる (ページ数は固定しない)。
- * - 対応表に無い章キーは例外 (黙って捨てない・紙面を作らない)。章の中の知らない小見出しは直前と同じページへ置く。
+ * - 対応表に無い章キー・複数ページの章の知らない小見出しは例外 (推測で置かない・紙面を作らない)。
  * - 章の中の行の順序は受領どおり (小見出しの行き先ページは前へ戻らない)。
- * - 日本語の文字列リテラルは置かない (見出しの判定に使う正規表現の文字コードだけ)。
+ * - 日本語は既知の見出しの照合パターンにだけ置く (紙面に出す文はここで作らない)。
  */
 import { bodyOf, elithLines, inlineHtml, type ElithLine, type ElithTextSection } from './elith-fulltext';
 
@@ -19,36 +19,53 @@ export interface LineRef { n: number; line: ElithLine }
 export interface Sub { key: string; sectionName: string; heading: LineRef | null; body: LineRef[]; slot: Slot }
 export interface ElithPlan { subs: Sub[]; bySlot: Map<Slot, Sub[]>; firstSlot: Map<string, Slot> }
 
-/** 章キー → 既定のページ。ここに無い章キーは受け付けない。 */
-const SECTION_SLOTS: Record<string, Slot> = {
-  abstract: 'cover', summary: 'summary', blood_analysis: 'findings', diet: 'diet', exercise: 'exercise',
-  sleep: 'sleep', lifestyle: 'alcohol', medical_visit: 'health', nutrients: 'health', references: 'refs',
+/**
+ * 明示的な対応表 (2026-12-09 追加修正指示 D)。
+ * - 1 ページに収まる章 (`single`) … 章の中の小見出しはすべて「章内の通常の小見出し」としてその章のページに置く
+ *   (行き先が 1 つしかないので誤配置が起きない)。
+ * - 複数ページにまたがる章 (食事・運動・生活習慣) … 小見出しを**既知の見出しの表**と照合して行き先を決める。
+ *   表に無い小見出しは推測で置かず `elith_unknown_heading` で止める (紙面を作らない)。
+ * 対応表に無い章キーは `elith_unknown_section`。
+ * 見出しの照合に使う文字は受領原稿の見出しそのもの (2026-12-05 受領の書式と、合成データの旧書式)。
+ */
+type SectionRule = { single: Slot } | { preamble: Slot | null; heads: [RegExp, Slot][] };
+const N = '^(?:\\d+[.\\uFF0E]\\s*)?';
+const h = (re: string, slot: Slot): [RegExp, Slot] => [new RegExp(`${N}(?:${re})\\s*$`), slot];
+export const SECTION_RULES: Record<string, SectionRule> = {
+  abstract: { single: 'cover' },
+  summary: { single: 'summary' },
+  blood_analysis: { single: 'findings' },
+  sleep: { single: 'sleep' },
+  medical_visit: { single: 'health' },
+  nutrients: { single: 'health' },
+  references: { single: 'refs' },
+  diet: { preamble: 'diet', heads: [
+    h('食事改善の目的|食事の考え方', 'diet'), h('食材の選び方', 'food'), h('具体的なメニュー例', 'menus'),
+    h('1か月の食事改善プラン|4週間の食事改善プラン', 'fourweek'), h('コンビニ・外食での選び方', 'fourweek'), h('続け方と注意点', 'fourweek')] },
+  exercise: { preamble: 'exercise', heads: [
+    h('運動の目的と現在地|運動', 'exercise'), h('有酸素運動', 'exercise2'), h('筋力を維持する運動', 'exercise2'),
+    h('日常活動・疲労をためない動き', 'exercise2'), h('安全に続けるポイント', 'exercise2')] },
+  lifestyle: { preamble: 'alcohol', heads: [
+    h('飲酒習慣|喫煙習慣|仕事中の過ごし方|通勤・移動の活かし方|余暇の充実と社会的なつながり|生活習慣', 'alcohol'), h('健康管理習慣', 'health')] },
 };
 
-const u = (s: string) => new RegExp(s);
-// 小見出しの文字で行き先を決める (食事・運動・生活習慣だけ。複数ページにまたがる章)
-const DIET_RULES: [RegExp, Slot][] = [
-  [u('\\u76ee\\u7684|\\u8003\\u3048\\u65b9'), 'diet'],                         // 目的 / 考え方
-  [u('\\u98df\\u6750|\\u9078\\u3073\\u65b9'), 'food'],                         // 食材 / 選び方
-  [u('\\u30e1\\u30cb\\u30e5\\u30fc|\\u732e\\u7acb'), 'menus'],                 // メニュー / 献立
-  [u('\\u30d7\\u30e9\\u30f3|\\u9031\\u9593|\\u304b\\u6708|\\u30f6\\u6708|\\u30b3\\u30f3\\u30d3\\u30cb|\\u5916\\u98df|\\u7d9a\\u3051\\u65b9'), 'fourweek'], // プラン/週間/か月/ヶ月/コンビニ/外食/続け方
-];
-const LIFESTYLE_HEALTH = u('\\u5065\\u5eb7\\u7ba1\\u7406'); // 健康管理
-
-function subSlot(key: string, idx: number, heading: string, prev: Slot | null): Slot {
-  const base = SECTION_SLOTS[key];
-  let s: Slot = prev ?? base;
-  if (key === 'diet') { const r = DIET_RULES.find(([re]) => re.test(heading)); if (r) s = r[1]; }
-  else if (key === 'exercise') s = idx === 0 ? 'exercise' : 'exercise2';
-  else if (key === 'lifestyle') s = LIFESTYLE_HEALTH.test(heading) ? 'health' : (prev ?? base);
-  // 章の中の順序を崩さない (前のページへは戻らない)
-  if (prev && SLOTS.indexOf(s) < SLOTS.indexOf(prev)) s = prev;
-  return s;
+function subSlot(key: string, heading: string | null, prev: Slot | null): Slot {
+  const r = SECTION_RULES[key];
+  if ('single' in r) return r.single;
+  if (heading === null) {
+    if (!r.preamble) throw new Error(`elith_unknown_heading:${key}:(preamble)`);
+    return r.preamble;
+  }
+  const hit = r.heads.find(([re]) => re.test(heading));
+  if (!hit) throw new Error(`elith_unknown_heading:${key}:${heading.slice(0, 40)}`);
+  // 章の中の順序を崩す並び (前のページへ戻る) は推測で直さず止める
+  if (prev && SLOTS.indexOf(hit[1]) < SLOTS.indexOf(prev)) throw new Error(`elith_heading_out_of_order:${key}:${heading.slice(0, 40)}`);
+  return hit[1];
 }
 
 /** 受領原稿を小見出し (#, ##, ###) ごとに分け、見本のページへ割り当てる。 */
 export function planElithLayout(sections: ElithTextSection[]): ElithPlan {
-  const unknown = sections.filter((s) => !(s.key in SECTION_SLOTS)).map((s) => s.key);
+  const unknown = sections.filter((s) => !(s.key in SECTION_RULES)).map((s) => s.key);
   if (unknown.length) throw new Error(`elith_unknown_section:${unknown.join(',')}`);
   const subs: Sub[] = [];
   for (const s of sections) {
@@ -63,11 +80,11 @@ export function planElithLayout(sections: ElithTextSection[]): ElithPlan {
     });
     if (cur.heading || cur.body.length) parts.push(cur);
     let prev: Slot | null = null;
-    parts.forEach((p, i) => {
-      const slot = subSlot(s.key, i, p.heading?.line.display ?? '', prev);
+    for (const p of parts) {
+      const slot = subSlot(s.key, p.heading?.line.display ?? null, prev);
       prev = slot;
       subs.push({ key: s.key, sectionName: s.sectionName, heading: p.heading, body: p.body, slot });
-    });
+    }
   }
   const bySlot = new Map<Slot, Sub[]>();
   const firstSlot = new Map<string, Slot>();

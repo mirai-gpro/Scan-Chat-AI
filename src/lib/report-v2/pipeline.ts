@@ -8,6 +8,8 @@
  * V1 には一切影響しない。
  */
 import { fullTextGate } from './elith-fulltext';
+import { planElithLayout } from './elith-layout';
+import { PROMPT_VERSION } from './llm';
 import { buildInventory } from './inventory';
 import { selectData, type SelectOptions } from './selection';
 import { buildEvidenceBundle } from './evidence';
@@ -29,6 +31,11 @@ export interface RunOptions extends SelectOptions {
   /** 写真・グラフを LLM で設計・生成する (`visuals.ts`)。指定が無ければ行わない。 */
   visuals?: { imageClient: ImageClient | null; concurrency?: number };
   now?: () => Date;
+  /**
+   * 旧版処理 (Elith 受領原稿を使わず LLM 原稿だけで組む)。**明示したときだけ**。
+   * 既定 (正式な V2) では受領原稿が取れない・対応表で配置できないとき生成を止める (LLM 原稿へは落とさない)。
+   */
+  legacyLlmLayout?: boolean;
 }
 
 export interface RunResult {
@@ -47,6 +54,15 @@ export async function runReportV2(source: ReportSource, opt: RunOptions): Promis
   const sel = selectData(inv, opt);
   const bundle = buildEvidenceBundle(inv, sel, { uid: opt.uid, mode: opt.mode, synthetic: opt.synthetic }); t.evidence_ms = Date.now() - s;
 
+  // 正式な V2 は Elith 受領原稿が前提 (2026-12-09 追加修正指示 E)。取れない・配置できないなら LLM を呼ぶ前に止める。
+  if (!opt.legacyLlmLayout) {
+    let err: string | null = bundle.elithSource?.sections.length ? null : 'elith_source_missing';
+    if (!err) { try { planElithLayout(bundle.elithSource!.sections); } catch (e) { err = String(e instanceof Error ? e.message : e).slice(0, 200); } }
+    if (err) {
+      return { bundle, document: null, html: null, timings: t, generation: { status: 'generation_failed', model: null, promptVersion: PROMPT_VERSION, rounds: [], unresolved: [],
+        inputCoverage: { facts: bundle.facts.length, elithSections: [], references: bundle.references.length }, error: err } };
+    }
+  }
   s = Date.now();
   const { manuscript, trace } = await generateManuscript(bundle, opt.llm, { allowRealPatientData: opt.allowRealPatientData, now: opt.now });
   t.llm_ms = Date.now() - s;
@@ -54,6 +70,7 @@ export async function runReportV2(source: ReportSource, opt: RunOptions): Promis
     return { bundle, generation: trace, document: null, html: null, timings: t };
   }
   const document = assembleDocument(bundle, manuscript, trace, { displayName: opt.displayName });
+  if (opt.legacyLlmLayout) document.legacyLlmLayout = true;
   if (opt.visuals && opt.llm) {
     s = Date.now();
     document.visuals = await generateVisuals(document, opt.llm, opt.visuals);

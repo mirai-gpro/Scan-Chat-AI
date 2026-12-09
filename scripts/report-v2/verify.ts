@@ -174,7 +174,7 @@ async function main() {
       }
       ok(html.includes('class="acts-intro"') && /class="acts-intro"><span class="elh" data-elh="abstract">/.test(html), '㉑ 表紙: Elith のアブストラクトを行動カードの型に置き、章名を導入欄に出す');
       // 受領原稿が無い古い文書だけ LLM 原稿で組む (以下は LLM 組版の確認)
-      const llmOnly = (d: typeof rOk.document) => ({ ...structuredClone(d!), elithText: [] as never[] });
+      const llmOnly = (d: typeof rOk.document) => ({ ...structuredClone(d!), elithText: [] as never[], legacyLlmLayout: true });
       ok(renderReportV2(llmOnly(rOk.document), {}).includes('class="acts-intro"'), '㉑ 受領原稿の無い文書: 表紙に 5 つの行動の導入 (LLM の文) を置く');
       const d3 = llmOnly(rOk.document); delete (d3.manuscript as { actionsIntro?: unknown }).actionsIntro;
       ok(!renderReportV2(d3, {}).includes('class="acts-intro"'), '㉑ 導入が無い古い原稿では欄ごと出さない (固定文で埋めない)');
@@ -352,7 +352,7 @@ async function main() {
     ok(html.includes(PREVIEW_BANNERS.stub), '⑩ スタブ原稿には検証用の帯');
     const escT = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     // 受領原稿が無い文書は LLM 原稿の全文を載せる。受領原稿がある文書は、受領原稿のある章に LLM の言い換えを並べない。
-    const htmlLlm = renderReportV2({ ...r.document!, elithText: [] }, {});
+    const htmlLlm = renderReportV2({ ...r.document!, elithText: [], legacyLlmLayout: true }, {});
     const shownTexts = walkTexts(r.document!.manuscript);
     const missing = shownTexts.filter(({ t }) => t.text && !htmlLlm.includes(escT(t.text)));
     ok(missing.length === 0, `⑩ 受領原稿の無い文書: LLM 原稿の全文が無改変で紙面に載る (欠け ${missing.length}: ${missing.slice(0, 3).map((x) => x.path).join(',')})`);
@@ -637,7 +637,7 @@ async function main() {
       // 2026-12-09 実障害: 改訂版 (revised:) の受領を読めず作り直せない行が先頭に残り、後ろの行が永久に作り直されなかった
       ok(storedSourceKind('revised:diet-wording-2026-12-08a:output/user/u/date/2026_12_05/') === 's3' && storedSourceKind('revised:a:revised:b:reproduce:c:output/user/u/') === 's3'
         && storedSourceKind('revised:a:synthetic:x:m') === 'synthetic' && storedSourceKind('manual:x') === null, '⑲ 改訂版は元の source_key で受領の読み先を決める');
-      const mk = (id: string, t: string) => ({ id, diagnostic_user_id: SYN_UID, source_key: `revised:v:output/user/${id}/`, status: 'ready', selected_generation: '2026_11_29', document: { ...structuredClone(old), renderVersion: 'old', elithText: [] }, generation: {}, updated_at: t, html: 'x' });
+      const mk = (id: string, t: string) => ({ id, diagnostic_user_id: SYN_UID, source_key: `revised:v:output/user/${id}/`, status: 'ready', selected_generation: '2026_11_29', document: { ...structuredClone(old), renderVersion: 'old', elithText: [], legacyLlmLayout: true }, generation: {}, updated_at: t, html: 'x' });
       const rows2 = [mk('bad1', 't9'), mk('bad2', 't8'), mk('bad3', 't7'), mk('ok1', 't6'), mk('ok2', 't5')];
       const rr2 = await rerenderStored(fakeDb(rows2), { sourceFor: async (r: any) => (r.id.startsWith('bad') ? null : new MemorySource(files)) });
       ok(rr2.filter((x) => x.status === 'source_unreadable').length === 3 && rr2.filter((x) => x.status === 'rerendered').map((x) => x.id).join() === 'ok1,ok2',
