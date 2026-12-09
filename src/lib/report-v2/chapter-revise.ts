@@ -326,6 +326,9 @@ export interface RevisionQueue {
  * 改訂の対象を数える (worker と状況確認が同じ関数を使う = 数え方を二重に持たない)。
  * 3 回失敗した受領は飛ばす (以前は先頭の 1 件が諦めになると、後ろの報告書へ一生進まなかった)。
  */
+/** 章の改訂 (LLM による顧客向け文章の書き直し) を行うか。2026-12-09 最終仕様で停止。 */
+export const CHAPTER_REVISION_ENABLED = false;
+
 export async function revisionQueue(db: Db): Promise<RevisionQueue> {
   const empty = { ok: false, pending: [], counts: { receipts: 0, done: 0, pending: 0, gaveUp: 0 } };
   const { data, error } = await db.from('report_v2_versions')
@@ -359,6 +362,8 @@ const baseOf = (k: string) => k.replace(/^revised:[^:]+:/, '');
 const receiptOf = (k: string) => baseOf(k).replace(/^reproduce:[^:]+:/, '');
 
 export async function reviseStoredOnce(db: Db, deps: { llm: () => Promise<LlmTransport>; sourceFor: (uid: string) => ReportSource }): Promise<Record<string, unknown>> {
+  // 【2026-12-09 最終仕様・発注者指示】顧客向け文章を LLM で書き直さない (改訂は LLM の文章だけを対象にしていた)。停止。
+  if (!CHAPTER_REVISION_ENABLED) return { status: 'stopped_llm_text_disabled' };
   const q = await revisionQueue(db);
   if (!q.ok) return { status: 'v2_store_unavailable' };
   const target = q.pending[0] ?? null;

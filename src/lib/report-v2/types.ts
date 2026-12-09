@@ -236,6 +236,10 @@ export interface ReportV2Document {
   elithText?: import('./elith-fulltext').ElithTextSection[];
   /** 受領 JSON のうち表示していないキー (あれば全文掲載の検証で FAIL)。 */
   elithUndisplayedKeys?: string[];
+  /** 受領 JSON の health_age (表紙のウェルネス年齢に使う)。 */
+  elithHealthAge?: number | null;
+  /** 旧版処理で組んだ文書 (受領原稿なし・LLM 原稿だけ)。正式な V2 では立たない。 */
+  legacyLlmLayout?: boolean;
   audit: { reviewFlags: ReviewFlag[] };
   /** 承認前は true (フッタに「試作版・医学的内容確認前」)。 */
   draft: boolean;

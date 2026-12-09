@@ -41,7 +41,7 @@ export function extractElithSource(raw: unknown): ElithSource {
 export type LineKind = 'h' | 'li' | 'quote' | 'p' | 'hr' | 'blank';
 export interface ElithLine { kind: LineKind; level: number; raw: string; display: string }
 
-const MARKER_CHARS = /^[#*\->\s_=]*$/;
+const MARKER_CHARS = /^[#*\->\s_=【】]*$/;
 
 /** 1 行の Markdown 記号だけを取る。**文字の中身は変えない。** */
 export function parseLine(raw: string): ElithLine {
@@ -50,6 +50,9 @@ export function parseLine(raw: string): ElithLine {
   if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(t)) return { kind: 'hr', level: 0, raw, display: '' };
   let m = t.match(/^\s*(#{1,6})\s+(.*)$/);
   if (m) return { kind: 'h', level: m[1].length, raw, display: stripBold(m[2]) };
+  // 1 行まるごと【…】は Elith の小見出しの記号 (括弧だけを取る。中身は変えない)
+  m = t.match(/^\s*【([^【】]+)】\s*$/);
+  if (m) return { kind: 'h', level: 7, raw, display: stripBold(m[1]) };
   m = t.match(/^(\s*)[-*]\s+(.*)$/);
   if (m) return { kind: 'li', level: Math.min(3, Math.floor(m[1].length / 2)), raw, display: stripBold(m[2]) };
   m = t.match(/^\s*>\s?(.*)$/);
@@ -75,7 +78,7 @@ const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').re
 const URL_RE = /https?:\/\/[^\s<>"'）」』、，,]+/g;
 
 /** 1 行の表示 (強調は太字・URL はリンク)。**文字は display そのもの**。 */
-function inlineHtml(rawBody: string): string {
+export function inlineHtml(rawBody: string): string {
   // 強調の範囲を保ったまま記号だけ外す
   const parts: { t: string; b: boolean }[] = [];
   let last = 0;
@@ -96,8 +99,9 @@ function inlineHtml(rawBody: string): string {
   return parts.map((x) => (x.b ? `<b>${link(x.t)}</b>` : link(x.t))).join('');
 }
 
-function bodyOf(l: ElithLine): string {
+export function bodyOf(l: ElithLine): string {
   const t = l.raw.replace(/\s+$/, '');
+  if (l.kind === 'h' && l.level === 7) return t.replace(/^\s*【/, '').replace(/】\s*$/, '');
   if (l.kind === 'h') return t.replace(/^\s*#{1,6}\s+/, '');
   if (l.kind === 'li') return t.replace(/^\s*[-*]\s+/, '');
   if (l.kind === 'quote') return t.replace(/^\s*>\s?/, '');
@@ -148,7 +152,7 @@ const decode = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').re
  */
 export function checkElithFullText(src: ElithSource, html: string): FullTextCheck {
   const found = new Map<string, { n: number; text: string; pos: number }[]>();
-  const re = /<(h4|p|li|blockquote)\b[^>]*?data-elk="([^"]*)" data-ell="(\d+)"[^>]*>([\s\S]*?)<\/\1>/g;
+  const re = /<(h2|h3|h4|p|li|blockquote|div|span|b)\b[^>]*?data-elk="([^"]*)" data-ell="(\d+)"[^>]*>([\s\S]*?)<\/\1>/g;
   for (const m of html.matchAll(re)) {
     const key = decode(m[2]);
     const arr = found.get(key) ?? [];
@@ -179,13 +183,11 @@ export function checkElithFullText(src: ElithSource, html: string): FullTextChec
     return { key: s.key, sectionName: s.sectionName, lines: lines.length, textLines, shown, missing, altered, outOfOrder, duplicated, markerProblems,
       urls: { expected: urlsExpected, shown: urlsShown }, headingShown };
   });
-  // 章の並びが受領の順か
-  const firstPos = src.sections.map((s) => (found.get(s.key) ?? [])[0]?.pos ?? -1).filter((p) => p >= 0);
-  const sectionsInOrder = firstPos.every((p, i) => i === 0 || p > firstPos[i - 1]);
+  // 章の中の行は受領の順 (上の outOfOrder)。章どうしの並びは見本の紙面の配置に従う (elith-layout.ts の対応表)。
   const sum = (f: (c: SectionCheck) => number) => sections.reduce((a, c) => a + f(c), 0);
   const totals = {
     sections: sections.length, textLines: sum((c) => c.textLines), shown: sum((c) => c.shown),
-    missing: sum((c) => c.missing.length), altered: sum((c) => c.altered.length), outOfOrder: sum((c) => c.outOfOrder.length) + (sectionsInOrder ? 0 : 1),
+    missing: sum((c) => c.missing.length), altered: sum((c) => c.altered.length), outOfOrder: sum((c) => c.outOfOrder.length),
     duplicated: sum((c) => c.duplicated.length), markerProblems: sum((c) => c.markerProblems.length),
     urlsExpected: sum((c) => c.urls.expected), urlsShown: sum((c) => c.urls.shown),
   };
