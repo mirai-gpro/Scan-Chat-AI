@@ -111,13 +111,13 @@ async function liveSummary(sb: any, daysRaw: number) {
 async function fullTextSummary(sb: any) {
   const res = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
-    .select('diagnostic_user_id,source_key,status,completed_at,rv:document->>renderVersion,ft:generation->elithFullText,gs:generation->>status,un:generation->unresolved,rr:generation->rerenders')
+    .select('diagnostic_user_id,source_key,status,completed_at,rv:document->>renderVersion,ft:generation->elithFullText,gs:generation->>status,un:generation->unresolved,rr:generation->rerenders,rf:generation->rerenderFail')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null).not('source_key', 'like', 'synthetic:%')
     .order('completed_at', { ascending: false }).limit(500);
   if (error || !Array.isArray(data)) return res({ status: 'lookup_failed' }, 503);
   const receiptOf = (k: string) => k.replace(/^revised:[^:]+:/, '').replace(/^reproduce:[^:]+:/, '');
   const seen = new Set<string>();
-  type Row = { status: string; rv: string | null; ft: Record<string, number | boolean> | null; gs: string | null; un: { code?: string }[] | null; rr: { render_version?: string }[] | null };
+  type Row = { status: string; rv: string | null; ft: Record<string, number | boolean> | null; gs: string | null; un: { code?: string }[] | null; rr: { render_version?: string }[] | null; rf: { render_version?: string; status?: string; code?: string } | null };
   const rows: Row[] = [];
   for (const r of data as (Row & { diagnostic_user_id: string; source_key: string })[]) {
     const k = `${r.diagnostic_user_id}|${receiptOf(r.source_key)}`;
@@ -133,6 +133,8 @@ async function fullTextSummary(sb: any) {
     old_render: rows.filter((r) => r.rv !== RENDER_VERSION).length, needs_review: rows.filter((r) => r.status === 'needs_review').length,
     // 2026-12-09 停止前後の記録 (件数だけ)。復旧の判断材料で、ここからは何も変えない。
     by_render_version: rows.reduce((a, r) => { const k = r.rv ?? 'none'; a[k] = (a[k] ?? 0) + 1; return a; }, {} as Record<string, number>),
+    // 作り直せなかった行の理由 (コードと章キーだけ・原稿の文は出さない)
+    rerender_failed: rows.reduce((a, r) => { if (r.rf?.render_version === RENDER_VERSION) { const k = `${r.rf.status}${r.rf.code ? `:${r.rf.code}` : ''}`; a[k] = (a[k] ?? 0) + 1; } return a; }, {} as Record<string, number>),
     rerendered_rows: rows.filter((r) => Array.isArray(r.rr) && r.rr.length > 0).length,
     rerendered_by_version: rows.reduce((a, r) => { for (const x of Array.isArray(r.rr) ? r.rr : []) { const k = String(x?.render_version ?? 'unknown'); a[k] = (a[k] ?? 0) + 1; } return a; }, {} as Record<string, number>),
     hidden_by_rerender_gate: rows.filter((r) => r.status === 'needs_review' && r.gs === 'complete_pending_approval' && r.ft?.ok === false).length,
