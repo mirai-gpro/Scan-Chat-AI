@@ -216,6 +216,21 @@ async function main() {
       '③ Elith 受領原稿が無ければ LLM の紙面へ切り替えず生成失敗で止める');
     const u5 = await run(withReport(VARIANTS.base));
     ok(!!u5.html && llmCalls > 0, '③ (対照) 正常な受領では同じ数え方で LLM 呼び出しが数えられる');
+
+    // ⑤ 問診: アプリの実際の書き出し (buildElithInterviewJson・本物の設問定義) をそのまま通し、
+    //    睡眠時間・睡眠の質・ストレスが睡眠ページのタイルに出る (在る回答を「回答データがありません」にしない)
+    const { buildElithInterviewJson } = await import('../../src/lib/interview-export');
+    const iv = buildElithInterviewJson({ diagnosticId: 'd-test', diagnosticUserId: SYN_UID, completedAt: '2026-09-30T03:00:00Z',
+      exportedAt: new Date('2026-09-30T03:00:00Z'), answers: { 'SL-HOURS': '6〜7時間', 'SL-QUALITY': '良い', 'SL-STRESS': 7 } } as never);
+    const ivFiles = withReport(VARIANTS.base);
+    const lf = ivFiles.find((x) => x.side === 'input' && /LifestyleQuestionnaireData_date_2026_10_05/.test(x.relativeKey))!;
+    lf.json = { ...iv, client_id: SYN_UID };
+    const ivRun = await run(ivFiles);
+    const tiles = [...String(ivRun.html).matchAll(/<div class="tile ok"><span>([^<]*)<\/span><b class="sm">([^<]*)<\/b><small>([^<]*)<\/small>/g)].map((x) => [x[1], x[2], x[3]]);
+    ok(tiles.some(([q, a]) => /睡眠時間/.test(q) && a === '6〜7時間'), '⑤ 問診 (実書き出し) の睡眠時間 6〜7時間 が睡眠タイルに出る');
+    ok(tiles.some(([q, a]) => /睡眠の質/.test(q) && a === '良い'), '⑤ 問診 (実書き出し) の睡眠の質が睡眠タイルに出る');
+    ok(tiles.some(([q, a]) => /ストレス/.test(q) && a === '7 / 10'), '⑤ 問診 (実書き出し) のストレス 7 / 10 が睡眠タイルに出る');
+    ok(tiles.every(([, , d]) => /2026年9月30日/.test(d)), '⑤ タイルの日付は問診の実施日 (2026-09-30)');
   }
 
   // ④ PDF (任意): PDF の文字と照合・ページ番号・はみ出し
