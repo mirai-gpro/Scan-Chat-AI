@@ -48,6 +48,15 @@ async function unreadableReason(src: ReportSource | null, gen: string | null | u
   return extractElithSource(raw).sections.length ? 'unknown' : 'no_sections';
 }
 
+/** 試し始めの印を外した generation (作り直せた・失敗を記録した行には印を残さない) */
+function withoutTry(g: Record<string, unknown> | null): Record<string, unknown> {
+  const { rerenderTry: _t, ...rest } = g ?? {};
+  return rest;
+}
+
+/** 作り直しの途中で止まった行を次に試すまでの間 */
+export const RETRY_AFTER_MS = 30 * 60 * 1000;
+
 export interface RerenderResult { id: string; sourceKey: string; status: 'rerendered' | 'failed' | 'lost' | 'source_unreadable'; references?: number; fullText?: Record<string, unknown>; refsFrom?: 'source' | 'kept'; error?: string }
 
 /**
@@ -65,7 +74,7 @@ export function storedSourceKind(sourceKey: string): 'synthetic' | 's3' | null {
 export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number; budgetMs?: number }): Promise<RerenderResult[]> {
   // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
   const { data, error } = await db.from('report_v2_versions')
-    .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version,fc:generation->rerenderFail->>code,fx:generation->rerenderFail->>v')
+    .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version,fc:generation->rerenderFail->>code,fx:generation->rerenderFail->>v,tv:generation->rerenderTry->>render_version,ta:generation->rerenderTry->>at')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
     .not('source_key', 'like', 'image-probe:%') // 画像の疎通確認の記録 (報告書ではない)
     .order('updated_at', { ascending: false }).limit(1000);
@@ -79,13 +88,19 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
   // 同じ版で作り直せなかった行 (受領を読めない・組版が止まった) は記録済みなので繰り返さない (次の版の配備でまた試す)
   // (理由のコードが空の記録は理由を取り直すためにもう一度試す)
   // (記録の形が古い v<2 の行は、小見出し名を取り直すためにもう一度試す)
-  const ids = (data as { id: string; rv: string | null; fv?: string | null; fc?: string | null; fx?: string | null }[]).filter((r) => r.rv !== RENDER_VERSION && !(r.fv === RENDER_VERSION && r.fc && r.fx === '2')).map((r) => r.id);
+  // 作り直しの途中で止まった行 (起動ごと落ちて失敗の記録も残せなかった行) は、試し始めの印から RETRY_AFTER_MS の間は飛ばす
+  // (2026-12-09 実障害 3 回目: 先頭の 1 行で毎回止まり、後ろの報告書へ永久に届かなかった)。時間が経てばまた試す。
+  const now0 = Date.now();
+  const ids = (data as { id: string; rv: string | null; fv?: string | null; fc?: string | null; fx?: string | null; tv?: string | null; ta?: string | null }[])
+    .filter((r) => r.rv !== RENDER_VERSION && !(r.fv === RENDER_VERSION && r.fc && r.fx === '2'))
+    .filter((r) => !(r.tv === RENDER_VERSION && r.ta && now0 - Date.parse(r.ta) < RETRY_AFTER_MS))
+    .map((r) => r.id);
   /** 作り直せなかった理由を行に記録する (document・html・status・updated_at は変えない)。理由はコードと章キーだけ (原稿の文は入れない) */
   const markFail = async (row: Row, status: string, error?: string) => {
     const code = error ? error.split(':').slice(0, 2).join(':').toLowerCase().replace(/[^a-z_:]/g, '').slice(0, 60) : '';
     // 対応表に無い小見出しで止まった回だけ、その小見出しの名前 (最大 40 字・本文ではない) を残す (2026-12-09 発注者承認: 対応表へ足すため)
     const heading = error && /^elith_(unknown_heading|heading_out_of_order):/.test(error) ? error.split(':').slice(2).join(':').slice(0, 40) : undefined;
-    await db.from('report_v2_versions').update({ generation: { ...(row.generation ?? {}), rerenderFail: { v: '2', render_version: RENDER_VERSION, status, code, ...(heading ? { heading } : {}), at: new Date().toISOString() } } })
+    await db.from('report_v2_versions').update({ generation: { ...withoutTry(row.generation), rerenderFail: { v: '2', render_version: RENDER_VERSION, status, code, ...(heading ? { heading } : {}), at: new Date().toISOString() } } })
       .eq('id', row.id).eq('updated_at', row.updated_at).then(() => undefined, () => undefined);
   };
   const out: RerenderResult[] = [];
@@ -94,6 +109,9 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
     const one = await db.from('report_v2_versions').select('id,diagnostic_user_id,source_key,status,selected_generation,document,generation,updated_at').eq('id', id).maybeSingle();
     if (!one.data?.document) continue;
     const row = one.data as Row;
+    // 試し始めの印 (document・html・status・updated_at は変えない)。最後まで進めば下の更新で generation ごと置き換わって消える。
+    await db.from('report_v2_versions').update({ generation: { ...(row.generation ?? {}), rerenderTry: { render_version: RENDER_VERSION, at: new Date().toISOString() } } })
+      .eq('id', row.id).eq('updated_at', row.updated_at).then(() => undefined, () => undefined);
     try {
       const doc = row.document!;
       const gen = doc.selectedGeneration ?? row.selected_generation;
@@ -116,7 +134,7 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
         { at: now, render_version: RENDER_VERSION, references: doc.references.length, refs_from: refs ? 'source' : 'kept', elith_fulltext: gate.summary }].slice(-10);
       // 【2026-12-09 停止・発注者承認】全文照合の結果は記録だけ。公開状態 (status) は変えない。
       const status = row.status;
-      const upd = await db.from('report_v2_versions').update({ html, document: doc, status, generation: { ...(row.generation ?? {}), rerenders: rr, elithFullText: gate.summary }, updated_at: now })
+      const upd = await db.from('report_v2_versions').update({ html, document: doc, status, generation: { ...withoutTry(row.generation), rerenders: rr, elithFullText: gate.summary }, updated_at: now })
         .eq('id', row.id).eq('updated_at', row.updated_at).select('id').maybeSingle();
       if (upd.error) throw new Error(String(upd.error.message ?? upd.error).slice(0, 200));
       out.push(upd.data ? { id: row.id, sourceKey: row.source_key, status: 'rerendered', references: doc.references.length, refsFrom: refs ? 'source' : 'kept', fullText: gate.summary }
