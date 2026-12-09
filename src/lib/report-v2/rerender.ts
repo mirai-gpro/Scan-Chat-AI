@@ -36,6 +36,18 @@ export async function elithSourceFromSource(src: ReportSource, generation: strin
   } catch { return null; }
 }
 
+/** 受領を読めなかった理由 (コードだけ。原稿の文は返さない): 世代なし・読み先なし・S3 の読み出し失敗・JSON でない・原稿の章なし */
+async function unreadableReason(src: ReportSource | null, gen: string | null | undefined): Promise<string> {
+  if (!gen) return 'no_generation';
+  if (!/^\d{4}_\d{2}_\d{2}$/.test(gen)) return 'bad_generation';
+  if (!src) return 'no_source';
+  let bytes: Uint8Array;
+  try { bytes = await src.read('output', `date/${gen}/report_text.json`); } catch (e) { return `read_error:${String((e as { name?: string })?.name ?? 'error').toLowerCase()}`; }
+  let raw: unknown;
+  try { raw = JSON.parse(new TextDecoder().decode(bytes)); } catch { return 'not_json'; }
+  return extractElithSource(raw).sections.length ? 'unknown' : 'no_sections';
+}
+
 export interface RerenderResult { id: string; sourceKey: string; status: 'rerendered' | 'failed' | 'lost' | 'source_unreadable'; references?: number; fullText?: Record<string, unknown>; refsFrom?: 'source' | 'kept'; error?: string }
 
 /**
@@ -53,7 +65,7 @@ export function storedSourceKind(sourceKey: string): 'synthetic' | 's3' | null {
 export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number; budgetMs?: number }): Promise<RerenderResult[]> {
   // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
   const { data, error } = await db.from('report_v2_versions')
-    .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version')
+    .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version,fc:generation->rerenderFail->>code')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
     .order('updated_at', { ascending: false }).limit(1000);
   if (error || !Array.isArray(data)) return [];
@@ -64,10 +76,11 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
   const limit = opts.limit ?? 3;
   const deadline = Date.now() + (opts.budgetMs ?? 120_000);
   // 同じ版で作り直せなかった行 (受領を読めない・組版が止まった) は記録済みなので繰り返さない (次の版の配備でまた試す)
-  const ids = (data as { id: string; rv: string | null; fv?: string | null }[]).filter((r) => r.rv !== RENDER_VERSION && r.fv !== RENDER_VERSION).map((r) => r.id);
+  // (理由のコードが空の記録は理由を取り直すためにもう一度試す)
+  const ids = (data as { id: string; rv: string | null; fv?: string | null; fc?: string | null }[]).filter((r) => r.rv !== RENDER_VERSION && !(r.fv === RENDER_VERSION && r.fc)).map((r) => r.id);
   /** 作り直せなかった理由を行に記録する (document・html・status・updated_at は変えない)。理由はコードと章キーだけ (原稿の文は入れない) */
   const markFail = async (row: Row, status: string, error?: string) => {
-    const code = error ? error.split(':').slice(0, 2).join(':').replace(/[^a-z_:]/g, '').slice(0, 60) : '';
+    const code = error ? error.split(':').slice(0, 2).join(':').toLowerCase().replace(/[^a-z_:]/g, '').slice(0, 60) : '';
     await db.from('report_v2_versions').update({ generation: { ...(row.generation ?? {}), rerenderFail: { render_version: RENDER_VERSION, status, code, at: new Date().toISOString() } } })
       .eq('id', row.id).eq('updated_at', row.updated_at).then(() => undefined, () => undefined);
   };
@@ -85,7 +98,11 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
       if (refs) doc.references = refs;
       // Elith 受領原稿の全文 (2026-12-09 P0)。読めない回は書き換えない (版も上げない = 次の起動でやり直す)。
       const es = src && gen ? await elithSourceFromSource(src, gen) : null;
-      if (!es && !doc.elithText?.length) { out.push({ id: row.id, sourceKey: row.source_key, status: 'source_unreadable' }); await markFail(row, 'source_unreadable'); continue; }
+      if (!es && !doc.elithText?.length) {
+        out.push({ id: row.id, sourceKey: row.source_key, status: 'source_unreadable' });
+        await markFail(row, 'source_unreadable', await unreadableReason(src, gen));
+        continue;
+      }
       if (es) { doc.elithText = es.sections; doc.elithUndisplayedKeys = es.otherKeys; doc.elithHealthAge = es.healthAge; }
       doc.renderVersion = RENDER_VERSION;
       const html = renderReportV2(doc, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
