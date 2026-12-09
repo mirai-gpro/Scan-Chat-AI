@@ -7,6 +7,7 @@
  *   - `complete_pending_approval` … 管理者・医学的確認待ち (draft のまま。公開は承認後)
  * V1 には一切影響しない。
  */
+import { fullTextGate } from './elith-fulltext';
 import { buildInventory } from './inventory';
 import { selectData, type SelectOptions } from './selection';
 import { buildEvidenceBundle } from './evidence';
@@ -68,5 +69,14 @@ export async function runReportV2(source: ReportSource, opt: RunOptions): Promis
   s = Date.now();
   document.renderVersion = RENDER_VERSION;
   const html = renderReportV2(document, opt.assets); t.render_ms = Date.now() - s;
+  // Elith 受領原稿が 1 行でも欠け・変わっていれば完成扱いにしない (2026-12-09 P0)
+  if (bundle.elithSource) {
+    const g = fullTextGate(document, html);
+    (trace as unknown as { elithFullText?: unknown }).elithFullText = g.summary;
+    if (!g.check.ok) {
+      trace.unresolved.push({ path: 'elithText', code: 'elith_fulltext_incomplete', source: 'program', message: JSON.stringify(g.summary) });
+      if (trace.status === 'complete_pending_approval') trace.status = 'needs_review';
+    }
+  }
   return { bundle, generation: trace, document, html, timings: t };
 }

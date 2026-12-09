@@ -111,6 +111,7 @@ jobs:
       - run: npm run verify:interview-import
       - run: npm run verify:row-exclusion
       - run: npm run verify:genetic-age-graph
+      - run: npm run verify:report-v2-fulltext
       - run: npm run verify:app-user-placeholder
       # コードが書く値が DB の CHECK に載っているか (2026-09-27 の実障害の固定)。
       # source='admin_batch' が CHECK に無く insert が全件 23514 で失敗していたのに、

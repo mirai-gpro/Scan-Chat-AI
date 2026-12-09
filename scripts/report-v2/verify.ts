@@ -419,7 +419,7 @@ async function main() {
       const vis = vr.document?.visuals;
       ok(!!vis && vis.charts.length >= 4 && vis.charts.every((c) => c.origin === 'llm'), '⑮ 合成データで AI予測・遺伝子・推移・基準範囲のグラフを LLM 設計で組む');
       ok(!!vis && Object.keys(vis.images).length === 11 && (vr.html ?? '').includes('data:image/jpeg'), '⑮ 11 枠の画像を生成して紙面に入れる');
-      ok((vr.html ?? '').split('class="page').length - 1 === 21, '⑮ 写真・グラフを入れても 21 ページ構成 (参考資料を含む・発注者許容 2026-12-06)');
+      ok((vr.html ?? '').split('class="page').length - 1 === 22, '⑮ 写真・グラフを入れても 21 の紙面 + AI解析の全文 (2026-12-09 P0・印刷のページ数は文章量で増える)');
       const vfail = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
         displayName: 'x', synthetic: true, llm: stubTransport('ok'), visuals: { imageClient: { generate: async () => { throw new Error('down'); } } } });
       ok(vfail.generation.status === 'needs_review' && vfail.generation.unresolved.some((i) => i.code === 'photos_missing'), '⑮ 写真が 1 枚も作れない回は photos_missing で needs_review (完成扱いにしない)');
@@ -605,7 +605,8 @@ async function main() {
       ok(g10.bundle.references.length === 2 && g10.bundle.references.every((r) => /旧世代/.test(r.title)), '⑲ 旧世代を選べば旧世代の 2 件だけ');
       const html = g11.html ?? '';
       const refsPage = html.slice(html.lastIndexOf('class="refs"'));
-      ok(SYN_REFERENCES_1129.every((r) => refsPage.includes(r.title.replace(/&/g, '&amp;'))) && (refsPage.match(/<li>/g) ?? []).length === 11, '⑲ 最終ページに 11 件すべて (余分なし)');
+      // 2026-12-09 P0: 参考資料は受領の references を受領どおり全文で出す (資料名と URL の行がそのまま並ぶ)
+      ok(SYN_REFERENCES_1129.every((r) => refsPage.includes(r.title.replace(/&/g, '&amp;'))) && (refsPage.match(/data-elk="references"/g) ?? []).length === 23, '⑲ 最終ページに受領の参考資料を全行 (11 件・余分なし)');
       ok(SYN_REFERENCES_1129.every((r) => refsPage.includes(`href="${r.url}"`)), '⑲ HTML では URL をリンクにする');
       ok(!/s3:\/\/|output\/user\/|\.json/.test(refsPage.slice(0, refsPage.indexOf('</ol>'))), '⑲ 参考資料に内部パスを出さない');
       // 日本語書体: 自前配信 (外部 CDN なし)・3 書体・読み込みを待ってから改ページを計算
