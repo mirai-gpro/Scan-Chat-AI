@@ -42,6 +42,7 @@ export const GET: APIRoute = async ({ url }) => {
   }
   if (url.searchParams.get('reproduce') === '1') return reproduceSummary(sb);
   if (url.searchParams.get('revised') === '1') return revisedSummary(sb);
+  if (url.searchParams.get('fulltext') === '1' && url.searchParams.get('rows') === '1') return fullTextRows(sb);
   if (url.searchParams.get('fulltext') === '1') return fullTextSummary(sb);
   if (url.searchParams.get('live') === '1') return liveSummary(sb, Number(url.searchParams.get('days') || 7));
   // ?model=gemini-3.5-flash でモデルごとの最新 (比較用)。英数字と . - だけ受ける
@@ -176,6 +177,42 @@ async function revisedSummary(sb: any) {
   });
 }
 
+
+/**
+ * 作り直しの切り分け用 (2026-12-09): 報告書の行ごとの版と作り直せなかった理由。
+ * uid は sha256 の先頭 12 文字だけ・原稿の文・氏名・HTML は返さない。各 uid の「最新の受領」の世代と、
+ * 画面がその受領から選ぶ行 (pick-version と同じ規則) に印を付ける。
+ */
+async function fullTextRows(sb: any) {
+  const { createHash } = await import('node:crypto');
+  const { RENDER_VERSION } = await import('../../../lib/report-v2/render');
+  const res = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+  const db = sb.schema('diagnosis');
+  const { data, error } = await db.from('report_v2_versions')
+    .select('diagnostic_user_id,source_key,status,completed_at,updated_at,rv:document->>renderVersion,has_elith:document->elithText->0->>key,rf:generation->rerenderFail,ft_ok:generation->elithFullText->>ok')
+    .in('status', ['ready', 'needs_review']).not('document', 'is', null)
+    .not('source_key', 'like', 'synthetic:%').not('source_key', 'like', 'image-probe:%')
+    .order('completed_at', { ascending: false }).limit(500);
+  if (error || !Array.isArray(data)) return res({ status: 'lookup_failed' }, 503);
+  const uids = [...new Set((data as { diagnostic_user_id: string }[]).map((r) => r.diagnostic_user_id))];
+  const latest = new Map<string, string>();
+  for (const u of uids) {
+    const r = await db.from('diagnosis_results').select('source_key').eq('diagnostic_user_id', u).neq('status', 'superseded').order('received_at', { ascending: false }).limit(1).maybeSingle();
+    if (r.data?.source_key) latest.set(u, String(r.data.source_key));
+  }
+  const h = (u: string) => createHash('sha256').update(u).digest('hex').slice(0, 12);
+  const gen = (k: string) => /date\/(\d{4}_\d{2}_\d{2})/.exec(k)?.[1] ?? null;
+  const kind = (k: string) => k.startsWith('reproduce:') ? 'reproduce' : k.startsWith('revised:') ? `revised:${k.split(':')[1]}` : k.startsWith('output/') ? 'normal' : k.split(':')[0];
+  const rows = (data as any[]).map((r) => {
+    const rec = latest.get(r.diagnostic_user_id);
+    const forLatest = !!rec && (r.source_key === rec || r.source_key.endsWith(`:${rec}`));
+    return { u: h(r.diagnostic_user_id), kind: kind(r.source_key), gen: gen(r.source_key), latest_receipt_gen: rec ? gen(rec) : null, for_latest_receipt: forLatest,
+      status: r.status, completed_at: r.completed_at, updated_at: r.updated_at, render: r.rv ?? null, current: r.rv === RENDER_VERSION,
+      has_elith_text: !!r.has_elith, fulltext_ok: r.ft_ok ?? null,
+      rerender_fail: r.rf?.render_version === RENDER_VERSION ? `${r.rf.status ?? ''}${r.rf.code ? ':' + r.rf.code : ''}` : null };
+  });
+  return res({ render_version: RENDER_VERSION, rows });
+}
 async function reproduceSummary(sb: any) {
   const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
     .select('source_key,status,error,attempt_count,started_at,completed_at,updated_at,timings,calls,gen:generation->status,gen_error:generation->error,unresolved:generation->unresolved,meta:generation->reproduce,vis:document->visuals->trace,nrefs:document->references,charts:document->visuals->charts')
@@ -215,3 +252,4 @@ async function reproduceSummary(sb: any) {
     has_html_sha256: !!meta.html_sha256,
   });
 }
+

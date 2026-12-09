@@ -703,6 +703,10 @@ async function main() {
       const ep = readFileSync(join(process.cwd(), 'src/pages/api/report-v2/synthetic-latest.ts'), 'utf8');
       const fn = ep.slice(ep.indexOf('async function reproduceSummary'));
       ok(!/findings|excerpt|\.html\b|manifest:\s*meta|relativeKey|diagnostic_user_id/.test(fn), '⑳ 公開の集計口は抜粋・本文・uid・キーを返さない');
+      const rowsFn = ep.slice(ep.indexOf('async function fullTextRows'), ep.indexOf('async function reproduceSummary'));
+      const ret = rowsFn.slice(rowsFn.indexOf('const rows = '));
+      ok(rowsFn.length > 0 && /u: h\(r\.diagnostic_user_id\)/.test(ret) && !/(?:^|[{,\s])(diagnostic_user_id|source_key|html|elithText|display_name)\s*:/m.test(ret.replace(/u: h\(r\.diagnostic_user_id\)/, '')),
+        '⑳ 作り直しの切り分け口は uid をハッシュでだけ返し、source_key・HTML・原稿を返さない');
       const run = readFileSync(join(process.cwd(), 'src/lib/report-v2/reproduce-run.ts'), 'utf8');
       ok(!/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(run), '⑳ 対象 uid をコードに置かない (SHA-256 だけ)');
       ok(/mode: 'reproduce'/.test(run) && /allowRealPatientData: true/.test(run) && !/put\w*Object|DeleteObject|CopyObject/.test(run), '⑳ reproduce は固定世代・実データ許可は worker 内だけ・S3 は読み取りのみ');
