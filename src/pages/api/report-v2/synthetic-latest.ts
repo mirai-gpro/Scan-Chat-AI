@@ -119,7 +119,7 @@ async function fullTextSummary(sb: any) {
   if (error || !Array.isArray(data)) return res({ status: 'lookup_failed' }, 503);
   const receiptOf = (k: string) => k.replace(/^revised:[^:]+:/, '').replace(/^reproduce:[^:]+:/, '');
   const seen = new Set<string>();
-  type Row = { status: string; rv: string | null; ft: Record<string, number | boolean> | null; gs: string | null; un: { code?: string }[] | null; rr: { render_version?: string }[] | null; rf: { render_version?: string; status?: string; code?: string } | null };
+  type Row = { status: string; rv: string | null; ft: Record<string, number | boolean> | null; gs: string | null; un: { code?: string }[] | null; rr: { render_version?: string }[] | null; rf: { render_version?: string; status?: string; code?: string; heading?: string } | null };
   const rows: Row[] = [];
   for (const r of data as (Row & { diagnostic_user_id: string; source_key: string })[]) {
     const k = `${r.diagnostic_user_id}|${receiptOf(r.source_key)}`;
@@ -209,7 +209,9 @@ async function fullTextRows(sb: any) {
     return { u: h(r.diagnostic_user_id), kind: kind(r.source_key), gen: gen(r.source_key), latest_receipt_gen: rec ? gen(rec) : null, for_latest_receipt: forLatest,
       status: r.status, completed_at: r.completed_at, updated_at: r.updated_at, render: r.rv ?? null, current: r.rv === RENDER_VERSION,
       has_elith_text: !!r.has_elith, fulltext_ok: r.ft_ok ?? null,
-      rerender_fail: r.rf?.render_version === RENDER_VERSION ? `${r.rf.status ?? ''}${r.rf.code ? ':' + r.rf.code : ''}` : null };
+      rerender_fail: r.rf?.render_version === RENDER_VERSION ? `${r.rf.status ?? ''}${r.rf.code ? ':' + r.rf.code : ''}` : null,
+      // 対応表に無い小見出しの名前だけ (最大 40 字・発注者承認 2026-12-09)。本文は返さない
+      fail_heading: r.rf?.render_version === RENDER_VERSION && typeof r.rf.heading === 'string' ? r.rf.heading.slice(0, 40) : null };
   });
   return res({ render_version: RENDER_VERSION, rows });
 }
