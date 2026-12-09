@@ -89,6 +89,7 @@ export function assembleDocument(
     references: b.references,
     elithText: b.elithSource?.sections ?? [],
     elithUndisplayedKeys: b.elithSource?.otherKeys ?? [],
+    elithHealthAge: b.elithSource?.healthAge ?? b.elithHealthAge ?? null,
     audit: { reviewFlags: b.flags },
     draft: true,
     brief: buildReportBrief(b),

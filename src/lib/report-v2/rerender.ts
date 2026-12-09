@@ -76,7 +76,7 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
       // Elith 受領原稿の全文 (2026-12-09 P0)。読めない回は書き換えない (版も上げない = 次の起動でやり直す)。
       const es = src && gen ? await elithSourceFromSource(src, gen) : null;
       if (!es && !doc.elithText?.length) { out.push({ id: row.id, sourceKey: row.source_key, status: 'source_unreadable' }); continue; }
-      if (es) { doc.elithText = es.sections; doc.elithUndisplayedKeys = es.otherKeys; }
+      if (es) { doc.elithText = es.sections; doc.elithUndisplayedKeys = es.otherKeys; doc.elithHealthAge = es.healthAge; }
       doc.renderVersion = RENDER_VERSION;
       const html = renderReportV2(doc, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
       const gate = fullTextGate(doc, html);

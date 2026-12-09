@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { buildSyntheticFiles, MemorySource, SYN_UID, type SyntheticFile } from '../../src/lib/report-v2/synthetic-fixture';
 import { checkElithFullText, elithLines, extractElithSource, fullTextCheckMarkdown, removedOnlyMarkers, type ElithSource } from '../../src/lib/report-v2/elith-fulltext';
+import { checkElithPlacement, planElithLayout } from '../../src/lib/report-v2/elith-layout';
 import { stubTransport } from './stub-llm';
 
 const PINS = { HealthCheckupData: '2025_12_25', HealthAgeData: '2025_12_25', Other: '2026_09_02', GeneticTestResultData: '2026_10_05', LifestyleQuestionnaireData: '2026_10_05' } as const;
@@ -43,9 +44,23 @@ const VARIANTS: Record<string, (r: Record<string, any>) => void> = {
   large: (r) => {
     for (const k of Object.keys(r)) if (r[k] && typeof r[k] === 'object' && typeof r[k].text === 'string') r[k].text = [r[k].text, r[k].text, r[k].text].join('\n\n');
     r.diet.text += '\n\n## メニュー 30 品\n\n' + menus(30);
-    r.extra_tips = { section_name: '追加の助言', text: '#### 小見出し\n\n本文 A。\n\n##### さらに小さい見出し\n\n本文 B。https://example.org/a?b=1&c=2' };
+    r.nutrients.text += '\n\n#### 小見出し\n\n本文 A。\n\n##### さらに小さい見出し\n\n本文 B。https://example.org/a?b=1&c=2';
+  },
+  // 実際の受領の形 (2026-12-05 受領と同じ書式。文章は合成): 番号つき小見出し・【】の行・**名前**：説明 の箇条書き
+  shaped: (r) => {
+    const items = (cat: string, n: number) => `【${cat}】\n` + Array.from({ length: n }, (_, i) => `- **${cat}の例${i + 1}**：合成の説明文です。`).join('\n');
+    r.diet = { section_name: '食事アドバイス', actual_chars: 1, text: ['### 1. 食事改善の目的', '', '合成の目的の段落です。', '', '### 2. 食材の選び方', '', '【主食】', '合成の主食の説明です。', '', '【主菜】', '合成の主菜の説明です。',
+      '', '### 3. 具体的なメニュー例', '', items('和定食', 2), '', items('洋定食', 2), '', '### 4. 1か月の食事改善プラン', '', '合成の導入です。', '', '【第1週】', '合成の第1週です。', '', '【第2週】', '合成の第2週です。',
+      '', '### 5. コンビニ・外食での選び方', '', '【共通ルール】', '合成の共通ルールです。', '', '### 6. 続け方と注意点', '', '合成の続け方です。'].join('\n') };
+    r.exercise = { section_name: '運動アドバイス', actual_chars: 1, text: ['### 1. 運動の目的と現在地', '', '合成の現在地です。', '', '### 2. 有酸素運動', '', '合成の導入です。', '', '- **ウォーキング**：合成の説明です。', '- **速歩**：合成の説明です。', '', '合成の結びです。'].join('\n') };
+    r.lifestyle = { section_name: 'ライフスタイル総合', actual_chars: 1, text: ['合成の前置きです。', '', '### 1. 飲酒習慣', '', '【現状評価】', '合成の評価です。', '', '【行動提案】', '合成の提案です。', '', '### 6. 健康管理習慣', '', '【現状評価】', '合成の評価です。'].join('\n') };
   },
 };
+const EXPECT_SLOT: Record<string, [string, RegExp, string][]> = {
+  shaped: [['diet', /食事改善の目的|目的の段落/, 'diet'], ['diet', /主食|主菜/, 'food'], ['diet', /和定食|洋定食/, 'menus'], ['diet', /第1週|第2週|1か月|導入/, 'fourweek'],
+    ['diet', /共通ルール|続け方/, 'fourweek'], ['exercise', /現在地/, 'exercise'], ['exercise', /有酸素|ウォーキング|速歩|結び/, 'exercise2'], ['lifestyle', /飲酒|前置き/, 'alcohol'], ['lifestyle', /健康管理/, 'health']],
+};
+
 
 async function buildHtml(files: SyntheticFile[]) {
   const r = await runReportV2(new MemorySource(files), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS as never, displayName: 'テスト', synthetic: true,
@@ -74,6 +89,13 @@ async function main() {
     if (!r.html) continue;
     const c = checkElithFullText(src, r.html);
     ok(c.ok, `② ${name}: 全文掲載 ${c.totals.shown}/${c.totals.textLines} 行・欠落 ${c.totals.missing}・改変 ${c.totals.altered}・URL ${c.totals.urlsShown}/${c.totals.urlsExpected}・未表示キー ${c.undisplayedKeys.join(',') || 'なし'}`);
+    const pl = checkElithPlacement(src.sections, r.html);
+    ok(pl.ok, `② ${name}: 全行が見本の対応ページに配置 (配置違い ${pl.misplaced}・ページ外 ${pl.outside}・末尾の全文ページ ${pl.fullTextPage ? 'あり' : 'なし'})`);
+    for (const [key, re, slot] of EXPECT_SLOT[name] ?? []) {
+      const plan = planElithLayout(src.sections);
+      const hits = plan.subs.filter((x) => x.key === key && [x.heading, ...x.body].some((l) => l && re.test(l.line.display)));
+      ok(hits.length > 0 && hits.every((x) => x.slot === slot), `② ${name}: ${key} の「${re.source}」は見本の ${slot} ページ`);
+    }
     ok((r.generation as unknown as { elithFullText?: { ok: boolean } }).elithFullText?.ok === true && r.generation.status !== 'needs_review' || !c.ok,
       `② ${name}: 生成の記録に全文掲載の結果が残り、合格なら公開を止めない`);
     if (name === 'menus18') {
@@ -92,16 +114,26 @@ async function main() {
     const html = (results.menus18 as { html: string }).html;
     const cut = html.replace('出汁の風味を楽しめる一品です。', '出汁の風味を活かす。');
     ok(!checkElithFullText(src, cut).ok && checkElithFullText(src, cut).totals.altered > 0, '③ 説明を短縮すると改変として FAIL');
-    const drop = html.replace(/<li[^>]*data-elk="diet" data-ell="\d+"[^>]*>[^<]*ストレス[^<]*<\/li>|<li[^>]*data-elk="diet"[^>]*>深呼吸[\s\S]*?<\/li>/, '');
+    const drop = html.replace(/<(li|div|p)\b[^>]*data-elk="diet" data-ell="\d+"[^>]*>(?:(?!<\/\1>)[\s\S])*?\u6df1\u547c\u5438[\s\S]*?<\/\1>/, '');
     ok(checkElithFullText(src, drop).totals.missing > 0, '③ 具体例を 1 行落とすと欠落として FAIL');
     const noUrl = html.replace(/<a class="eu" href="[^"]+">([^<]+)<\/a>/, '');
     ok(!checkElithFullText(src, noUrl).ok, '③ URL を 1 件落とすと FAIL');
     ok(!checkElithFullText({ ...src, otherKeys: ['new_section'] }, html).ok, '③ 表示していないキーがあれば FAIL');
-    const sw = html.replace(/(<section class="els">[\s\S]*?<\/section>)(<section class="els">[\s\S]*?<\/section>)/, '$2$1');
-    ok(!checkElithFullText(src, sw).ok, '③ 章の順序を入れ替えると FAIL');
-    const noHead = html.replace(/<h2 class="elh" data-elh="diet">[^<]*<\/h2>/, '');
-    ok(!checkElithFullText(src, noHead).ok, '③ 章の見出しを落とすと FAIL');
-    ok(!checkElithFullText(src, html.replace('<section class="page elith-full">', '<section class="page">').replace(/data-elk=/g, 'data-x=')).ok, '③ 全文の部品を描かないと FAIL');
+    const ln = [...html.matchAll(/<(p|li|h2|h3|h4|div|span|b)\b[^>]*data-elk="diet" data-ell="\d+"[^>]*>[\s\S]*?<\/\1>/g)];
+    const sw = html.slice(0, ln[1].index) + ln[2][0] + html.slice(ln[1].index! + ln[1][0].length, ln[2].index) + ln[1][0] + html.slice(ln[2].index! + ln[2][0].length);
+    ok(!checkElithFullText(src, sw).ok, '③ 章の中の行の順序を入れ替えると FAIL');
+    const noHead = html.replace(/<span class="elh" data-elh="diet">[^<]*<\/span>/, '');
+    ok(!checkElithFullText(src, noHead).ok, '③ 章の見出し (section_name) を落とすと FAIL');
+    ok(!checkElithFullText(src, html.replace(/data-elk=/g, 'data-x=')).ok, '③ 受領原稿の部品を描かないと FAIL');
+    const moved = html.replace(/data-slot="menus"/g, 'data-slot="sleep"');
+    ok(!checkElithPlacement(src.sections, moved).ok || !/data-slot="menus"/.test(html), '③ 対応表と違うページに置くと配置違いで FAIL');
+    const sh = withReport(VARIANTS.shaped); const shSrc = srcOf(sh); const shHtml = (results.shaped as { html: string }).html;
+    ok(!checkElithPlacement(shSrc.sections, shHtml.replace(/data-slot="menus"/g, 'data-slot="sleep"')).ok, '③ メニューを別のページに置くと配置違いで FAIL');
+    ok(!checkElithPlacement(shSrc.sections, shHtml.replace('<section class="page" data-slot="refs"', '<section class="page elith-full" data-slot="refs"')).ok, '③ 末尾に全文の付録ページを足すと FAIL');
+    // 対応表に無い章が来たら紙面を作らない (黙って捨てない)
+    let unknownErr = '';
+    try { await buildHtml(withReport((r) => { r.extra_tips = { section_name: '追加の助言', text: '本文 A。' }; })); } catch (e) { unknownErr = String(e); }
+    ok(/elith_unknown_section:extra_tips/.test(unknownErr), '③ 対応表に無い章 (extra_tips) は例外で止める');
   }
 
   // ④ PDF (任意): PDF の文字と照合・ページ番号・はみ出し
@@ -137,10 +169,11 @@ async function main() {
       const starts: number[] = []; let all = '';
       pageTexts.forEach((t) => { starts.push(all.length); all += norm(t); });
       const pageAt = (pos: number) => { let p = 0; starts.forEach((s, i) => { if (pos >= s) p = i + 1; }); return p; };
-      let cursor = 0; const missing: string[] = []; const pages: Record<string, number[]> = {}; const positions: { key: string; line: number; page: number }[] = [];
+      const missing: string[] = []; const pages: Record<string, number[]> = {}; const positions: { key: string; line: number; page: number }[] = [];
       for (const s of v.src.sections) {
+        let cursor = 0; // 章どうしの並びは見本の配置に従う。章の中は受領の順
         const hp = all.indexOf(norm(s.sectionName), cursor);
-        if (hp < 0) missing.push(`${s.key}:heading`); else cursor = hp + norm(s.sectionName).length;
+        if (hp < 0) missing.push(`${s.key}:heading`);
         elithLines(s.text).forEach((l, n) => {
           if (!l.display.trim()) return;
           const t = norm(l.display);

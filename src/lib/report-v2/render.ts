@@ -16,6 +16,7 @@
  * 【未了】見本 HTML ソース (CSS・写真) は未受領。色・余白は見本 PDF の目視トレース。
  */
 import { renderElithSectionBody } from './elith-fulltext';
+import { bodyHtml, groupsByBracket, lineEl, planElithLayout, sectionNames, subCard, termLine, type ElithPlan, type LineRef, type Slot, type Sub } from './elith-layout';
 import { fmtNum, outOfRange, refLabel, sourceKind, valueWithUnit } from './compose';
 import { L, WEEKDAYS, jpDate } from './labels';
 import { NOTICES, PREVIEW_BANNERS } from './notices';
@@ -66,7 +67,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-09c';
+export const RENDER_VERSION = 'render-2026-12-09d';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -126,12 +127,80 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   ${body}
 </section>`;
 
+  // ── Elith 受領原稿の配置 (2026-12-09・見本 21 ページの各カードへ。対応表は elith-layout.ts) ──
+  // 受領原稿があれば、見本の各ページの文章は Elith の原文だけを置く (LLM の言い換えを並べない)。
+  // 対応表に無い章が来たら例外 (紙面を作らない)。受領原稿が無い古い文書だけ従来の LLM 原稿で組む。
+  const E: ElithPlan | null = doc.elithText?.length ? planElithLayout(doc.elithText) : null;
+  const subsOf = (slot: Slot) => E?.bySlot.get(slot) ?? [];
+  const textLen = (h: string) => h.replace(/<[^>]+>/g, '').length;
+  type Blk = { html: string; half: boolean; keepNext?: boolean; group?: string };
+  /** 2 列のカードは隣どうしで 1 段にする。段ごとに 1 ブロック (改ページの単位)。 */
+  const rowsOf = (blks: Blk[]): string => {
+    const out: string[] = [];
+    for (let i = 0; i < blks.length;) {
+      const b = blks[i];
+      if (b.half && blks[i + 1]?.half && b.group === blks[i + 1].group) { out.push(`<div class="g2">${b.html}${blks[i + 1].html}</div>`); i += 2; }
+      else { out.push(b.half ? `<div class="g2">${b.html}</div>` : `<div class="blk${b.keepNext ? ' kn' : ''}">${b.html}</div>`); i += 1; }
+    }
+    return out.join('');
+  };
+  const epage = (slot: Slot, eyebrow: string, title: string, body: string, opt: { photo?: string; cls?: string; first?: boolean } = {}) => {
+    // 見本の説明行 (固定の欄名) はそのまま。その後ろに Elith の章名 (section_name) を小さく添える。
+    const names = E && opt.first !== false ? sectionNames(E, slot) : '';
+    const subLabel = SUB_LABEL[slot] ?? '';
+    return `<section class="page${opt.cls ? ` ${opt.cls}` : ''}" data-slot="${slot}">${header()}
+  <p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subLabel || names ? `<p class="sub-l">${esc(subLabel)}${subLabel && names ? '<span class="elh-sep"> \uFF5C </span>' : ''}${names}</p>` : ''}
+  ${opt.photo ? `<div class="photo" style="background-image:url('${attr(opt.photo)}')"></div>` : ''}
+  ${body}
+</section>`;
+  };
+  /**
+   * 1 ページ分の器に全ブロックを入れる。入りきらない分は、ブラウザが実寸を測って同じ見出し・同じデザインの
+   * 続きのページへ段ごと移す (FIT_JS の split。文章は 1 文字も削らない・級数は変えない)。
+   */
+  const epages = (slot: Slot, eyebrow: string, title: string, blks: Blk[], opt: { photo?: string; cls?: string; pre?: string; post?: string } = {}) => {
+    if (!blks.length && !opt.pre) return;
+    const pre = opt.pre ? `<div class="blk">${opt.pre}</div>` : '';
+    const post = opt.post ? `<div class="blk">${opt.post}</div>` : '';
+    pages.push(epage(slot, eyebrow, title, `<div class="flow">${pre}${rowsOf(blks)}${post}</div>`, { photo: opt.photo, cls: opt.cls }));
+  };
+  const SUB_LABEL: Partial<Record<Slot, string>> = { diet: L.subDiet, summary: L.subSummary, findings: L.subFindings, food: L.subFood, menus: L.subMenu,
+    fourweek: L.subFour, exercise: L.subEx, exercise2: L.subEx2, sleep: L.subSleep, alcohol: L.subAlc, health: L.subHm, refs: L.subRefs };
+  const full = (html: string): Blk => ({ html, half: false });
+  const half = (html: string, group?: string): Blk => ({ html, half: true, group });
+  const h2 = (x: Sub) => (x.heading ? lineEl(x.key, x.heading, 'h2') : '');
+  const paras = (x: Sub, refs: LineRef[]) => refs.map((r) => (r.line.kind === 'li' || r.line.kind === 'h' ? bodyHtml(x.key, [r]) : lineEl(x.key, r, 'p', 'ebody'))).join('');
+
   // ── 1 表紙 + 5 つの行動 ──
   // 表紙だけページ余白 0 (@page :first)。ブラウザ印刷の日付・題名の自動ヘッダーは、最初のページの
   // 上下余白が 0 のとき印刷全体で出ない (Chromium print preview の isHeaderFooterAvailable_)。
   // そのため表紙のフッター (他のページはページ余白の帯) は紙面の中に自前で置く。
-  const acts = m.actions.filter((a) => a.title.text);
+  const acts = E ? [] : m.actions.filter((a) => a.title.text);
   const romans = ['I', 'II', 'III', 'IV', 'V'];
+  // Elith のアブストラクト: 段落ごとに 1 枚 (見本の行動カードの型)。写真は段落の語で選ぶ (文は変えない)。
+  const absCards: string[] = [];
+  if (E) {
+    const themeOf = (t: string) => (/\u98df\u4e8b/.test(t) ? 'diet' : /\u8eab\u4f53\u6d3b\u52d5|\u904b\u52d5/.test(t) ? 'exercise' : /\u4f11\u990a|\u7761\u7720/.test(t) ? 'sleep'
+      : /\u98f2\u9152/.test(t) ? 'alcohol' : /\u691c\u67fb|\u53d7\u8a3a/.test(t) ? 'checkup' : '');
+    const groups: { key: string; refs: LineRef[] }[] = [];
+    for (const x of subsOf('cover')) {
+      if (x.heading) groups.push({ key: x.key, refs: [x.heading] });
+      for (const r of x.body) {
+        if (r.line.kind === 'p' || !groups.length) groups.push({ key: x.key, refs: [r] });
+        else groups[groups.length - 1].refs.push(r);
+      }
+    }
+    groups.forEach((g, i) => {
+      const t = g.refs.map((r) => r.line.display).join('');
+      const th = themeOf(t); const ph = th ? (p[`act_${th}`] ?? p[th]) : undefined;
+      const num = `<span class="num">${romans[i] ?? i + 1}</span>`;
+      absCards.push(`<div class="act${groups.length % 2 === 1 && i === groups.length - 1 ? ' wide' : ''}${ph ? '' : ' nophoto'}">${ph ? `<div class="act-photo" style="background-image:url('${attr(ph)}')">${num}</div>` : ''}
+      <div class="act-b">${ph ? '' : num}${g.refs.map((r) => (r.line.kind === 'p' ? lineEl(g.key, r, 'p', 'abs') : bodyHtml(g.key, [r]))).join('')}</div></div>`);
+    });
+  }
+  const nActs = E ? absCards.length : acts.length;
+  const elithAge = doc.elithHealthAge;
+  const coverAge = E && typeof elithAge === 'number' ? elithAge : pd.wellnessAge;
   const actionCards = acts.map((ac, i) => {
     const ph = p[`act_${ac.theme}`] ?? p[ac.theme];
     const num = `<span class="num">${romans[i] ?? i + 1}</span>`;
@@ -139,21 +208,23 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     <div class="act ${i === 4 ? 'wide' : ''}${ph ? '' : ' nophoto'}">${ph ? `<div class="act-photo" style="background-image:url('${attr(ph)}')">${num}</div>` : ''}
       <div class="act-b">${ph ? '' : num}<h3>${tx(ac.title)}</h3>${para(ac.description)}${tx(ac.tracking) ? `<p class="track">${esc(L.tracking)}${tx(ac.tracking)}</p>` : ''}</div></div>`;
   }).join('');
-  pages.push(`<section class="page cover">${bannerHtml}
+  pages.push(`<section class="page cover" data-slot="cover">${bannerHtml}
   <div class="cover-top"><div class="logos">${assets.wellfortLogo ? `<img src="${attr(assets.wellfortLogo)}" alt="Wellfort" class="lg1 big">` : '<b>Wellfort</b>'}${assets.welltectLogo ? `<img src="${attr(assets.welltectLogo)}" alt="welltect" class="lg2">` : ''}</div><span class="brandline">${esc(L.brandline)}</span></div>
   <h1 class="ttl">${esc(L.reportTitle)}</h1><p class="sub">${esc(L.poweredBy)}</p>
   <div class="who"><p class="name">${esc(nameDisp)}${esc(L.honorific)}</p><p class="sub2">${esc(L.subtitle)}</p></div>
-  ${pd.wellnessAge != null ? `<div class="band"><span class="band-l">${esc(L.wellnessAge)}</span><b>${esc(fmtNum(pd.wellnessAge))}<small>${esc(L.years)}</small></b>
+  ${coverAge != null ? `<div class="band"><span class="band-l">${esc(L.wellnessAge)}</span><b>${esc(fmtNum(coverAge))}<small>${esc(L.years)}</small></b>
     <div class="band-r">${pd.age != null ? `${esc(L.realAge)} ${esc(pd.age)}${esc(L.years)}（${esc(jpDate(pd.wellnessAgeTestDate))}${esc(L.atTest)}）<br>` : ''}${esc(L.testDate)}${esc(jpDate(pd.wellnessAgeTestDate))}</div></div>` : ''}
-  ${acts.length ? `<p class="eyebrow">${esc(L.actionsEyebrow)}</p><h2 class="big">${esc(L.actionsHead)} <em>${acts.length}</em> ${esc(L.actionsTail)}</h2>
-  ${tx(m.actionsIntro) ? `<p class="acts-intro">${tx(m.actionsIntro)}</p>` : ''}
-  <div class="acts">${actionCards}</div>` : ''}
+  ${nActs ? `<p class="eyebrow">${esc(L.actionsEyebrow)}</p><h2 class="big">${esc(L.actionsHead)} <em>${nActs}</em> ${esc(L.actionsTail)}</h2>
+  ${E ? (sectionNames(E, 'cover') ? `<p class="acts-intro">${sectionNames(E, 'cover')}</p>` : '') : tx(m.actionsIntro) ? `<p class="acts-intro">${tx(m.actionsIntro)}</p>` : ''}
+  <div class="acts${E ? ' abs' : ''}">${E ? absCards.join('') : actionCards}</div>` : ''}
   <p class="fine">${esc(NOTICES.cover)}</p>
   <div class="cover-foot"><span>${esc(L.footer)}${doc.draft ? esc(L.footerDraft) : ''}</span><span data-cover-pageno>01</span></div>
 </section>`);
 
   // ── 2 食事アドバイス要約 ──
-  pages.push(page(L.dietEyebrow, L.dietTitle, m.diet.lead,
+  if (E) {
+    epages('diet', L.dietEyebrow, L.dietTitle, subsOf('diet').map((x) => full(subCard(x))), { photo: p.diet, post: note(NOTICES.diet) });
+  } else pages.push(page(L.dietEyebrow, L.dietTitle, m.diet.lead,
     `<div class="g2">${card(L.dietFocus, ul(m.diet.focus, 'warn'))}${card(L.dietGood, ul(m.diet.good, 'good'))}</div>
     <h2>${esc(L.foodHead)}</h2><div class="g3">${card(L.staple, para(m.diet.staple))}${card(L.main, para(m.diet.main))}${card(L.side, para(m.diet.side))}</div>
     ${m.diet.weekly.some((w) => w.text) ? `<h2>${esc(L.monthPlan)}</h2><div class="g2 weeks">${m.diet.weekly.map((w, i) => (w.text ? `<div class="wk"><b>${esc(L.week)} ${i + 1}</b><span>${tx(w)}</span></div>` : '')).join('')}</div>` : ''}
@@ -170,7 +241,9 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const r = outOfRange(f);
     return `<div class="tile ${r === 'in' ? 'ok' : 'chk'}"><span>${esc(f.name)}</span><b>${esc(typeof f.value === 'number' ? fmtNum(f.value) : f.value)}</b><small>${esc(f.unit ?? '')}${f.unit && refLabel(f) ? ' ／ ' : ''}${esc(refLabel(f))}</small><small class="src">${esc(srcName(sourceKind(f)))} ${esc(jpDate(f.testDate))}</small></div>`;
   }).join('');
-  pages.push(page(L.summaryEyebrow, L.summaryTitle, m.summary.lead,
+  if (E) {
+    epages('summary', L.summaryEyebrow, L.summaryTitle, subsOf('summary').map((x) => half(subCard(x))), { pre: tiles ? `<div class="tiles">${tiles}</div>` : '' });
+  } else pages.push(page(L.summaryEyebrow, L.summaryTitle, m.summary.lead,
     `${tiles ? `<div class="tiles">${tiles}</div>` : ''}
     <div class="g2">${card(L.strengths, ul(m.summary.strengths, 'good'))}${card(L.improvements, ul(m.summary.improvements, 'warn'))}</div>
     ${tx(m.summary.priority) ? `<div class="note strong"><b>${esc(L.priority)}</b>${tx(m.summary.priority)}</div>` : ''}`, undefined, L.subSummary));
@@ -208,7 +281,13 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const isSupp = (c: { factIds: string[] }) => { const g = fgroups[groupOf(c)]; return !!g && g.outOfRange.every((x) => x.supplementary); };
   const finds = m.findings.filter((c) => c.area.text).map((c, i) => ({ c, i }))
     .sort((a, b) => gix(a.c) - gix(b.c) || a.i - b.i).map((x) => x.c);
-  if (finds.length) {
+  if (E) {
+    const prio = new Map((br?.keyFindings ?? []).map((k, i) => [k.factId, k.supplementary ? 100 + i : i]));
+    const hiHtml = charts('health_index').map((c) => ({ ...c, items: [...c.items].sort((a, b) => (prio.get(a.factId) ?? 50) - (prio.get(b.factId) ?? 50)) })).map((c) => chartOne(c)).join('');
+    const fs = subsOf('findings');
+    if (fs.length) epages('findings', L.findingsEyebrow, L.findingsTitle, fs.map((x) => (x.heading ? half(subCard(x, 'card find')) : full(paras(x, x.body)))),
+      { cls: 'findings', post: `${hiHtml ? `<div class="hi">${hiHtml}</div>` : ''}${note(NOTICES.findings)}` });
+  } else if (finds.length) {
     const cardOf = (c: typeof finds[number], supp: boolean) => {
       const fs = c.factIds.map((id) => F(id)).filter((f): f is Fact => !!f);
       return `<div class="card find${supp ? ' supp' : ''}">${supp ? '' : `<span class="badge">${esc(L.check)}</span>`}<h3>${tx(c.area)}</h3>
@@ -249,26 +328,73 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     }).join('');
     pages.push(page(L.trendEyebrow, L.trendTitle, null,
       `${trendCharts.length ? `<div class="charts2">${trendCharts.map((c) => chartOne(c)).join('')}</div>` : `<div class="g2">${box}</div>`}
-      <div class="g2">${keyVals}${card(L.howToCompare, ul(m.trends.commentary, 'good'))}</div>${note(NOTICES.trend)}`, undefined, L.subTrend));
+      <div class="g2">${keyVals}${E ? '' : card(L.howToCompare, ul(m.trends.commentary, 'good'))}</div>${note(NOTICES.trend)}`, undefined, L.subTrend));
   }
 
   // ── 8 食材の選び方 ──
   const fc = m.diet.foodChoices.filter((r) => r.text.text);
-  pages.push(page(L.foodEyebrow, L.foodTitle, null,
+  if (E) {
+    const blks: Blk[] = [];
+    for (const x of subsOf('food')) {
+      const { head, groups } = groupsByBracket(x.body);
+      blks.push(full(`${h2(x)}${paras(x, head)}`));
+      groups.forEach((g, i) => blks.push(full(`<div class="rows"><div class="row"><span class="rn">${String(i + 1).padStart(2, '0')}</span>${lineEl(x.key, g.h, 'b')}<span>${paras(x, g.body)}</span></div></div>`)));
+    }
+    if (blks.length) epages('food', L.foodEyebrow, L.foodTitle, blks, { photo: p.food, post: note(NOTICES.diet) });
+  } else pages.push(page(L.foodEyebrow, L.foodTitle, null,
     `${fc.length ? `<div class="rows">${fc.map((r, i) => `<div class="row"><span class="rn">${String(i + 1).padStart(2, '0')}</span><b>${tx(r.category)}</b><span>${tx(r.text)}</span></div>`).join('')}</div>` : ''}
     ${(m.diet.foodKeep ?? []).some((t) => t.text) || (m.diet.foodTry ?? []).some((t) => t.text) ? `<div class="g2">${card(L.exGood, ul(m.diet.foodKeep ?? [], 'good'))}${card(L.exImprove, ul(m.diet.foodTry ?? [], 'warn'))}</div>` : ''}
     ${note(NOTICES.diet)}`, p.food, L.subFood));
 
   // ── 9-10 メニュー例 (LLM が書いた件数だけ。固定の献立は使わない) ──
-  const menus = m.diet.menus.filter((x) => x.name.text);
-  const half = Math.ceil(menus.length / 2);
-  [menus.slice(0, half), menus.slice(half)].filter((ms) => ms.length).forEach((ms, i, arr) => {
+  if (E) {
+    // カテゴリの行は最初の 1 品に付け、同じカテゴリの続く品には同じ語を表示だけ添える (見本の型・行は数えない)
+    const items: { html: string; menu: boolean }[] = [];
+    for (const x of subsOf('menus')) {
+      if (x.heading) items.push({ html: lineEl(x.key, x.heading, 'h2'), menu: false });
+      let cat: { r: LineRef; shown: boolean } | null = null;
+      for (const r of x.body) {
+        if (r.line.kind === 'h' && r.line.level === 7) { cat = { r, shown: false }; continue; }
+        if (r.line.kind === 'li') {
+          const c = !cat ? '<span class="cat"></span>' : cat.shown ? `<span class="cat" aria-hidden="true">${esc(cat.r.line.display)}</span>` : lineEl(x.key, cat.r, 'span', 'cat');
+          if (cat) cat.shown = true;
+          items.push({ html: `<div class="menu">${c}${termLine(x.key, r, 'div', 'mi', 'b', 'p') ?? lineEl(x.key, r, 'div', 'mi')}</div>`, menu: true });
+          continue;
+        }
+        if (cat && !cat.shown) { items.push({ html: `<div class="menus-cat">${lineEl(x.key, cat.r, 'span', 'cat')}</div>`, menu: false }); cat.shown = true; }
+        items.push({ html: bodyHtml(x.key, [r]), menu: false });
+      }
+      if (cat && !cat.shown) items.push({ html: `<div class="menus-cat">${lineEl(x.key, cat.r, 'span', 'cat')}</div>`, menu: false });
+    }
+    const nMenu = items.filter((i) => i.menu).length;
+    // 見本どおり前半・後半に分ける (品数の半分で区切る)。1 ページに入らなければ同じ型で続ける。
+    let seen = 0; const front: string[] = []; const back: string[] = [];
+    for (const it of items) { (seen < Math.ceil(nMenu / 2) || !nMenu ? front : back).push(it.html); if (it.menu) seen++; }
+    [front, back].filter((x) => x.length).forEach((part, i, arr) => {
+      const blks = part.map((h) => (h.startsWith('<div class="menu">') ? full(`<div class="menus">${h}</div>`) : { ...full(h), keepNext: h.startsWith('<h2') }));
+      epages('menus', `${L.menuEyebrow} · ${nMenu}`, arr.length > 1 ? (i === 0 ? L.menuTitleFront : L.menuTitleBack) : L.menuTitle, blks);
+    });
+  }
+  const menus = E ? [] : m.diet.menus.filter((x) => x.name.text);
+  const half0 = Math.ceil(menus.length / 2);
+  [menus.slice(0, half0), menus.slice(half0)].filter((ms) => ms.length).forEach((ms, i, arr) => {
     pages.push(page(`${L.menuEyebrow} · ${menus.length}`, arr.length > 1 ? (i === 0 ? L.menuTitleFront : L.menuTitleBack) : L.menuTitle, null,
       `<div class="menus">${ms.map((x) => `<div class="menu"><span class="cat">${tx(x.category)}</span><div><b>${tx(x.name)}</b>${para(x.description)}</div></div>`).join('')}</div>`, undefined, L.subMenu));
   });
 
   // ── 11 4 週間 ──
-  pages.push(page(L.fourEyebrow, L.fourTitle, null,
+  if (E) {
+    const isWeek = (r: LineRef) => /\u7b2c\s*[0-9\uFF10-\uFF19]+\s*\u9031|week/i.test(r.line.display);
+    const blks: Blk[] = [];
+    for (const x of subsOf('fourweek')) {
+      const { head, groups } = groupsByBracket(x.body);
+      if (groups.length && groups.every((g) => isWeek(g.h))) {
+        blks.push(full(`${h2(x)}${paras(x, head)}`));
+        groups.forEach((g, i) => blks.push(full(`<div class="w4"><span>W${i + 1}</span><div>${lineEl(x.key, g.h, 'b')}${paras(x, g.body)}</div></div>`)));
+      } else blks.push(full(subCard(x)));
+    }
+    if (blks.length) epages('fourweek', L.fourEyebrow, L.fourTitle, blks);
+  } else pages.push(page(L.fourEyebrow, L.fourTitle, null,
     `${m.diet.fourWeek.map((w, i) => (w.text ? `<div class="w4"><span>W${i + 1}</span><div>${weekLabelled(w.text) ? '' : `<b>${esc(L.weekN)}${i + 1}${esc(L.weekS)}</b>`}<p>${tx(w)}</p></div></div>` : '')).join('')}
     ${card(L.convenience, ul(m.diet.convenience, 'good'))}
     ${(m.diet.fourWeekChecks ?? []).some((a) => a.text) ? `<h2>${esc(L.fourChecks)}</h2><div class="g2 checks">${m.diet.fourWeekChecks.filter((a) => a.text).map((a) => `<div class="ck"><span class="box"></span>${tx(a)}</div>`).join('')}</div>` : ''}`, undefined, L.subFour));
@@ -276,11 +402,26 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   // ── 12-13 運動 ──
   const activities = m.exercise.activities.filter((a) => a.name.text);
   const groups = [...new Set(activities.map((a) => a.group.text))];
-  pages.push(page(L.exEyebrow, L.exTitle, m.exercise.lead,
+  if (E) {
+    epages('exercise', L.exEyebrow, L.exTitle, subsOf('exercise').map((x) => full(subCard(x))), { photo: p.exercise, post: note(NOTICES.exercise) });
+    const blks: Blk[] = [];
+    for (const x of subsOf('exercise2')) {
+      const terms = x.body.filter((r) => r.line.kind === 'li');
+      if (!terms.length) { blks.push(full(subCard(x))); continue; }
+      blks.push({ ...full(h2(x)), keepNext: true });
+      for (const r of x.body) {
+        if (r.line.kind === 'li') {
+          const t = termLine(x.key, r, 'div', 'card ex', 'h3', 'p', '<span class="box r"></span>');
+          blks.push(t ? half(t) : full(bodyHtml(x.key, [r])));
+        } else blks.push(full(paras(x, [r])));
+      }
+    }
+    if (blks.length) epages('exercise2', L.exEyebrow2, L.exTitle2, blks);
+  } else pages.push(page(L.exEyebrow, L.exTitle, m.exercise.lead,
     `<div class="g2">${card(L.exGood, ul(m.exercise.good, 'good'))}${card(L.exImprove, ul(m.exercise.improve, 'warn'))}</div>
     <div class="strips">${groups.map((g) => `<div class="strip"><b>${esc(g)}</b><span>${esc(activities.filter((a) => a.group.text === g).map((a) => a.name.text).join('／'))}</span></div>`).join('')}</div>
     ${note(NOTICES.exercise)}`, p.exercise, L.subEx));
-  if (activities.length) {
+  if (!E && activities.length) {
     pages.push(page(L.exEyebrow2, L.exTitle2, null,
       `<div class="g2">${activities.map((a) => `<div class="card ex"><span class="box r"></span><h3>${tx(a.name)}</h3>${para(a.description)}</div>`).join('')}</div>`, undefined, L.subEx2));
   }
@@ -288,7 +429,20 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   // ── 14 睡眠 ──
   const sleepFacts = br ? br.lifestyle.filter((a) => a.theme === 'sleep' || a.theme === 'stress')
     : doc.lifestyle.filter((l) => /\u7761\u7720|\u7720|\u30b9\u30c8\u30ec\u30b9/.test(l.question));
-  pages.push(page(L.sleepEyebrow, L.sleepTitle, m.sleep.lead,
+  /** 【小見出し】が 2 つ以上ある小節は、【】ごとのカードを 2 列で並べる (見本の型)。最後の箇条書きの後の段落は小節の結び。 */
+  const bracketBlocks = (x: Sub): Blk[] => {
+    const { head, groups } = groupsByBracket(x.body);
+    if (groups.length < 2) return [full(subCard(x))];
+    const last = groups[groups.length - 1];
+    const li = last.body.map((r) => r.line.kind).lastIndexOf('li');
+    const tail = li >= 0 ? last.body.slice(li + 1) : [];
+    if (tail.length) last.body = last.body.slice(0, li + 1);
+    return [full(`${h2(x)}${paras(x, head)}`), ...groups.map((g) => half(`<div class="card">${lineEl(x.key, g.h, 'h3')}${bodyHtml(x.key, g.body)}</div>`)), ...(tail.length ? [full(paras(x, tail))] : [])];
+  };
+  if (E) {
+    const tilesS = sleepFacts.length ? `<div class="tiles">${sleepFacts.slice(0, 3).map((l) => `<div class="tile ok"><span>${esc(l.question)}</span><b class="sm">${esc(l.answer)}</b><small>${esc(jpDate(doc.lifestyleDate))}${esc(L.questionnaire)}</small></div>`).join('')}</div>` : '';
+    epages('sleep', L.sleepEyebrow, L.sleepTitle, subsOf('sleep').flatMap(bracketBlocks), { photo: p.sleep, pre: tilesS, post: note(NOTICES.lifestyleSelfReport) });
+  } else pages.push(page(L.sleepEyebrow, L.sleepTitle, m.sleep.lead,
     `${sleepFacts.length ? `<div class="tiles">${sleepFacts.slice(0, 3).map((l) => `<div class="tile ok"><span>${esc(l.question)}</span><b class="sm">${esc(l.answer)}</b><small>${esc(jpDate(doc.lifestyleDate))}${esc(L.questionnaire)}</small></div>`).join('')}</div>` : ''}
     <div class="g2">${card(L.sleepKeep, ul(m.sleep.keep, 'good'))}${card(L.sleepImprove, ul(m.sleep.improve, 'warn'))}</div>
     ${(m.sleep.actions ?? []).some((a) => a.text) ? `<h2>${esc(L.sleepActions)}</h2><div class="g2 checks">${m.sleep.actions.filter((a) => a.text).map((a) => `<div class="ck"><span class="box"></span>${tx(a)}</div>`).join('')}</div>` : ''}
@@ -298,13 +452,20 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const qa = (re: RegExp) => doc.lifestyle.filter((l) => re.test(l.question)).map((l) => `<li>${esc(l.question)}：${esc(l.answer)}</li>`).join('');
   const alc = qa(/\u98f2\u9152|\u304a\u9152|\u30a2\u30eb\u30b3\u30fc\u30eb|\u9152/);
   const smk = qa(/\u55ab\u7159|\u305f\u3070\u3053|\u30bf\u30d0\u30b3/);
-  pages.push(page(L.alcEyebrow, L.alcTitle, m.alcoholSmoking.commentary,
+  if (E) {
+    const rec = alc || smk ? `<div class="g2">${alc ? card(L.alcRecord, `<ul class="dots warn">${alc}</ul>`) : ''}${smk ? card(L.smkRecord, `<ul class="dots good">${smk}</ul>`) : ''}</div>` : '';
+    const blks = subsOf('alcohol').map((x) => (x.heading ? half(subCard(x), x.key) : full(paras(x, x.body))));
+    epages('alcohol', L.alcEyebrow, L.alcTitle, blks, { photo: p.alcohol, pre: rec });
+  } else pages.push(page(L.alcEyebrow, L.alcTitle, m.alcoholSmoking.commentary,
     `<div class="g2">${alc ? card(L.alcRecord, `<ul class="dots warn">${alc}</ul>`) : ''}${smk ? card(L.smkRecord, `<ul class="dots good">${smk}</ul>`) : ''}</div>
     ${m.alcoholSmoking.actions.some((a) => a.text) ? `<h2>${esc(L.alcActions)}</h2><div class="g2 checks">${m.alcoholSmoking.actions.filter((a) => a.text).map((a) => `<div class="ck"><span class="box"></span>${tx(a)}</div>`).join('')}</div>` : ''}`, p.alcohol, L.subAlc));
 
   // ── 16 医療相談・健康管理 ──
   const labActs = finds.filter((c) => c.nextAction.text);
-  pages.push(page(L.hmEyebrow, L.hmTitle, null,
+  if (E) {
+    const blks = subsOf('health').map((x) => (x.heading ? half(subCard(x), x.key) : full(paras(x, x.body))));
+    if (blks.length) epages('health', L.hmEyebrow, L.hmTitle, blks, { photo: p.checkup, post: note(NOTICES.healthManagement) });
+  } else pages.push(page(L.hmEyebrow, L.hmTitle, null,
     `<div class="g2">${card(L.hmRecords, ul(m.healthManagement.records, 'good'))}${card(L.hmNutrition, ul(m.healthManagement.nutrition, 'good'))}</div>
     ${labActs.length ? `<h2>${esc(L.hmLabActions)}</h2><div class="rows">${labActs.map((c) => `<div class="row"><b class="teal">${tx(c.area)}</b><span>${tx(c.nextAction)}</span></div>`).join('')}</div>` : ''}
     ${m.healthManagement.bring.some((x) => x.text) ? `<h2>${esc(L.hmBring)}</h2><div class="g2 checks">${m.healthManagement.bring.filter((x) => x.text).map((x) => `<div class="ck"><span class="box"></span>${tx(x)}</div>`).join('')}</div>` : ''}
@@ -331,13 +492,26 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const elithRefs = elith.length && elith[elith.length - 1].key === 'references' ? elith[elith.length - 1] : undefined;
   const elithBody = elithRefs ? elith.slice(0, -1) : elith;
   const elithSection = (s: (typeof elith)[number]) => `<section class="els"><h2 class="elh" data-elh="${attr(s.key)}">${esc(s.sectionName)}</h2>${renderElithSectionBody(s)}</section>`;
-  if (elithBody.length) {
+  if (E) {
+    const blks: Blk[] = [];
+    for (const x of subsOf('refs')) {
+      if (x.heading) blks.push({ ...full(lineEl(x.key, x.heading, 'h2')), keepNext: true });
+      let item: string[] = [];
+      const flush = () => { if (item.length) { blks.push(full(`<div class="ri">${item.join('')}</div>`)); item = []; } };
+      for (const r of x.body) {
+        if (/^\s*\d+[.)\uFF0E]/.test(r.line.display)) flush();
+        item.push(lineEl(x.key, r, 'p', item.length ? 'ru' : 'rt'));
+      }
+      flush();
+    }
+    if (blks.length) epages('refs', L.refsEyebrow, L.references, blks.map((b) => ({ ...b, html: b.html.startsWith('<div class="ri">') ? `<div class="refs">${b.html}</div>` : b.html })));
+  } else if (elithBody.length) {
     pages.push(page(L.elithEyebrow, L.elithTitle, null, `<div class="elith">${elithBody.map(elithSection).join('')}</div>`,
       undefined, L.subElith).replace('<section class="page">', '<section class="page elith-full">'));
   }
 
   // ── 22 参考資料 (受領の references は受領どおり全文・URL もそのまま。受領に無いときだけ従来の一覧) ──
-  if (elithRefs) {
+  if (E) { /* 上で配置済み */ } else if (elithRefs) {
     pages.push(page(L.refsEyebrow, L.references, null, `<div class="refs"><div class="elith">${elithSection(elithRefs)}</div></div>`, undefined, L.subRefs));
   } else if (doc.references.length) {
     // 受領 JSON の件数・順序・資料名・URL をそのまま出す (件数で 1 ページに押し込まない。CSS の改ページに任せる)。
@@ -361,7 +535,14 @@ const FIT_JS = `(function(){
 function fit(){var b=document.body,w=b.style.width;
 var mm=document.createElement('div');mm.style.height='269mm';b.appendChild(mm);var lim=mm.getBoundingClientRect().height-Math.round(mm.getBoundingClientRect().height*0.025);mm.style.height='296.5mm';var clim=mm.getBoundingClientRect().height;b.removeChild(mm);
 var ok=true,n=0;
-document.querySelectorAll('section.page').forEach(function(p){p.classList.remove('fit1','fit2','fit3');var cov=p.classList.contains('cover');
+document.querySelectorAll('section.page[data-cont]').forEach(function(c){var q=c.previousElementSibling;while(q&&q.hasAttribute('data-cont'))q=q.previousElementSibling;var f=q&&q.querySelector('.flow'),cf=c.querySelector('.flow');if(f&&cf)while(cf.firstChild)f.appendChild(cf.firstChild);c.parentNode.removeChild(c);});
+document.querySelectorAll('section.page .flow').forEach(function(f){var p=f.closest('section.page');b.style.width='186mm';var over=function(x){return x.getBoundingClientRect().height>lim;};
+while(over(p)&&f.children.length>1){var np=p.cloneNode(false);np.setAttribute('data-cont','');np.classList.remove('fit1','fit2','fit3');
+[].forEach.call(p.children,function(ch){if(ch.matches('.preview-banner,header.ph,p.eyebrow,h1'))np.appendChild(ch.cloneNode(true));});
+var nf=document.createElement('div');nf.className='flow';np.appendChild(nf);p.parentNode.insertBefore(np,p.nextSibling);
+while(over(p)&&f.children.length>1)nf.insertBefore(f.lastElementChild,nf.firstChild);
+while(f.children.length>1&&f.lastElementChild.classList.contains('kn'))nf.insertBefore(f.lastElementChild,nf.firstChild);p=np;f=nf;}});
+document.querySelectorAll('section.page').forEach(function(p){p.classList.remove('fit1','fit2','fit3');var cov=p.classList.contains('cover');if(p.querySelector('.flow')){b.style.width='186mm';if(p.getBoundingClientRect().height>lim)ok=false;n++;return;}
 b.style.width=cov?'210mm':'186mm';
 var over=function(){return cov?p.scrollHeight>clim+1:p.getBoundingClientRect().height>lim;};
 ['fit1','fit2','fit3'].forEach(function(c){if(over())p.classList.add(c);});
@@ -470,6 +651,15 @@ table.check th { background: #12303d; color: #fff; padding: 2.5mm; font-size: 8.
 thead { display: table-header-group; } tr { break-inside: avoid; }
 .memo p { margin: 2mm 0; } .lines { height: 14mm; background: repeating-linear-gradient(transparent 0 6.5mm,#c9c5bc 6.5mm 6.8mm); }
 .nlist { background: #fff; padding: 2mm 4mm 2mm 9mm; border-radius: 6px; } .nlist li { padding: 1.5mm 0; border-bottom: 1px solid #ece9e2; }
+.sub-l .elh { color: #9a9890; font-size: 7.5pt; } .sub-l .elh-sep { color: #c9c5bc; } .act.nophoto .act-b { padding-left: 14mm; } .act.nophoto .num { left: 4mm; }
+.acts.abs .act-b p.abs { font-size: 8.3pt; line-height: 1.6; margin: 0; }
+.ebody { margin: 0 0 2mm; } h4.bk { font-size: 9.5pt; margin: 2mm 0 1mm; color: #12303d; font-family: ${SERIF}; }
+.card p { margin: 0 0 1.6mm; } .card p:last-child { margin-bottom: 0; } li.term b { font-weight: 700; }
+.mi b { display: block; } .mi p { margin: .5mm 0 0; font-size: 8pt; line-height: 1.5; } .menus-cat { margin: 2mm 0 1mm; }
+.rows .row > span p { margin: 0; } .w4 b { display: block; color: #12303d; }
+.refs .ri { padding: 2mm 0; border-bottom: 1px solid #e3dfd6; break-inside: avoid; } .refs .ri p { margin: 0; } .refs .ri .ru { font-size: 7.5pt; color: #2a6f73; overflow-wrap: anywhere; } .refs .ri a.eu { color: #2a6f73; text-decoration: none; }
+.flow > .blk + .blk, .flow > .g2 + .blk { margin-top: 3mm; } .flow > .g2 { margin-bottom: 3mm; }
+.page[data-slot] .card, .page[data-slot] p, .page[data-slot] li { overflow-wrap: anywhere; }
 .preview-banner { background: #7a2e2e; color: #fff; font-weight: 700; font-size: 8.5pt; padding: 2mm 4mm; border-radius: 6px; margin-bottom: 2mm; }
 .refs { padding-left: 8mm; background: #fff; border-radius: 10px; padding: 3mm 5mm 3mm 10mm; } .refs li { padding: 2.5mm 0; border-bottom: 1px solid #e3dfd6; } .refs li { break-inside: avoid; } .refs .rt { display: block; } .refs .ru { display: block; font-size: 7.5pt; color: #2a6f73; text-decoration: none; word-break: break-all; } .refs small { color: #7d8585; }
 `;

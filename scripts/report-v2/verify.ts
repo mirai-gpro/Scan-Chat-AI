@@ -31,6 +31,7 @@ import { stubImageClient, stubTransport, type StubMode } from './stub-llm';
 import { checkChart, findImage } from '../../src/lib/report-v2/visuals';
 import { buildSyntheticFiles, MemorySource, SYN_REFERENCES_1129 } from '../../src/lib/report-v2/synthetic-fixture';
 import { referencesFromSource, rerenderStored, storedSourceKind } from '../../src/lib/report-v2/rerender';
+import { checkElithPlacement } from '../../src/lib/report-v2/elith-layout';
 import { RENDER_VERSION } from '../../src/lib/report-v2/render';
 import { prefixesFor, isSafeRelativeKey } from '../../src/lib/report-v2/source';
 import type { CurrentFormat } from '../../src/lib/report-v2/selection';
@@ -171,10 +172,13 @@ async function main() {
         ok(h2.includes('>Tect様<') && !/様様/.test(h2), `㉑ 宛名「${nm}」→「Tect様」(保存値は変えない)`);
         ok(d2.patientDisplay.name === nm, '㉑ 宛名の保存値は変えない');
       }
-      ok(html.includes('class="acts-intro"'), '㉑ 表紙に 5 つの行動の導入 (LLM の文) を置く');
-      const d3 = structuredClone(rOk.document!); delete (d3.manuscript as { actionsIntro?: unknown }).actionsIntro;
+      ok(html.includes('class="acts-intro"') && /class="acts-intro"><span class="elh" data-elh="abstract">/.test(html), '㉑ 表紙: Elith のアブストラクトを行動カードの型に置き、章名を導入欄に出す');
+      // 受領原稿が無い古い文書だけ LLM 原稿で組む (以下は LLM 組版の確認)
+      const llmOnly = (d: typeof rOk.document) => ({ ...structuredClone(d!), elithText: [] as never[] });
+      ok(renderReportV2(llmOnly(rOk.document), {}).includes('class="acts-intro"'), '㉑ 受領原稿の無い文書: 表紙に 5 つの行動の導入 (LLM の文) を置く');
+      const d3 = llmOnly(rOk.document); delete (d3.manuscript as { actionsIntro?: unknown }).actionsIntro;
       ok(!renderReportV2(d3, {}).includes('class="acts-intro"'), '㉑ 導入が無い古い原稿では欄ごと出さない (固定文で埋めない)');
-      const d4 = structuredClone(rOk.document!); d4.manuscript.diet.fourWeek[0] = { ...d4.manuscript.diet.fourWeek[0], text: `${L.weekN}1${L.weekS}：野菜から食べる。` };
+      const d4 = llmOnly(rOk.document); d4.manuscript.diet.fourWeek[0] = { ...d4.manuscript.diet.fourWeek[0], text: `${L.weekN}1${L.weekS}：野菜から食べる。` };
       const h4 = renderReportV2(d4, {});
       ok(!h4.includes(`${L.weekN}1${L.weekS}</b><p>${L.weekN}1${L.weekS}`) && h4.includes(`${L.weekN}1${L.weekS}：野菜から食べる。`), '㉑ 4 週間: 文が「第1週」で始まるときは見出しを重ねない (文は無改変)');
       // 優先度: 視力のような系統外の項目が外れ幅で勝っても、腎機能・尿酸・血糖より後ろ (補足)
@@ -347,12 +351,18 @@ async function main() {
     ok(!/様様/.test(html), '⑩ 「様」を二重に付けない');
     ok(html.includes(PREVIEW_BANNERS.stub), '⑩ スタブ原稿には検証用の帯');
     const escT = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    // 受領原稿が無い文書は LLM 原稿の全文を載せる。受領原稿がある文書は、受領原稿のある章に LLM の言い換えを並べない。
+    const htmlLlm = renderReportV2({ ...r.document!, elithText: [] }, {});
     const shownTexts = walkTexts(r.document!.manuscript);
-    const missing = shownTexts.filter(({ t }) => t.text && !html.includes(escT(t.text)));
-    ok(missing.length === 0, `⑩ LLM 原稿の全文が無改変で紙面に載る (欠け ${missing.length}: ${missing.slice(0, 3).map((x) => x.path).join(',')})`);
+    const missing = shownTexts.filter(({ t }) => t.text && !htmlLlm.includes(escT(t.text)));
+    ok(missing.length === 0, `⑩ 受領原稿の無い文書: LLM 原稿の全文が無改変で紙面に載る (欠け ${missing.length}: ${missing.slice(0, 3).map((x) => x.path).join(',')})`);
+    const dupLlm = [...r.document!.manuscript.summary.strengths, ...r.document!.manuscript.diet.focus, ...r.document!.manuscript.exercise.good, ...r.document!.manuscript.sleep.keep]
+      .filter((t) => t.text && html.includes(escT(t.text)));
+    ok(dupLlm.length === 0, `⑩ 受領原稿のある章に LLM の言い換えを並べない (${dupLlm.length})`);
     const visible = html.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<[^>]+>/g, ' ');
     for (const w of ['S3', 'JSON', 'Elith', SYN_UID, 'report_text', 'needs_review', 'fact_id', 'stub:ok']) ok(!visible.includes(w), `⑩ 顧客の紙面に「${w}」を出さない`);
-    for (const h of ['今月から始める', '今回の結果のポイント', 'AI疾病予測', '遺伝子検査', '気になる数値', '検査値の推移', 'メニュー例', '行動チェックシート① 食事', '参考資料']) ok(html.includes(h), `⑩ 章「${h}」がある`);
+    for (const h of ['今月から始める', '今回の結果のポイント', 'AI疾病予測', '遺伝子検査', '気になる数値', '検査値の推移', '行動チェックシート① 食事', '参考資料']) ok(html.includes(h), `⑩ 章「${h}」がある`);
+    ok(htmlLlm.includes('メニュー例'), '⑩ 章「メニュー例」がある (受領原稿にメニューが無い合成データは LLM 組版で確認)');
     const order = ['今回の結果のポイント', 'AI疾病予測｜', '遺伝子検査｜', '気になる数値と'].map((h) => html.indexOf(h));
     ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), '⑩ 結果のポイント → AI予測 → 遺伝子 → 数値と行動 の順');
     ok(html.includes('2024/12/22'), '⑩ 推移の日付に年を出す');
@@ -362,7 +372,7 @@ async function main() {
     const shown = [...html.matchAll(/<span class="bv">([\d.]+)%<\/span>/g)].map((m) => Number(m[1]));
     ok(shown.length === 5 && shown.every((n) => ai.some((f) => f.value === n)), '⑩ AI 予測の表示値は事実と一致 (上位 5)');
     ok(shown.join() === [...shown].sort((x, y) => y - x).join(), '⑩ 並びはコードで降順');
-    ok(r.document!.manuscript.diet.menus.length === (html.match(/class="menu"/g) ?? []).length, '⑩ メニュー例は LLM が書いた件数だけ (固定の献立を足さない)');
+    ok(r.document!.manuscript.diet.menus.length === (htmlLlm.match(/class="menu"/g) ?? []).length, '⑩ メニュー例は LLM が書いた件数だけ (固定の献立を足さない)');
     let threw = false; try { renderReportV2({ ...r.document!, generation: { ...r.generation, status: 'generation_failed' } }); } catch { threw = true; }
     ok(threw, '⑩ 生成未完了の文書は描かない');
 
@@ -419,7 +429,7 @@ async function main() {
       const vis = vr.document?.visuals;
       ok(!!vis && vis.charts.length >= 4 && vis.charts.every((c) => c.origin === 'llm'), '⑮ 合成データで AI予測・遺伝子・推移・基準範囲のグラフを LLM 設計で組む');
       ok(!!vis && Object.keys(vis.images).length === 11 && (vr.html ?? '').includes('data:image/jpeg'), '⑮ 11 枠の画像を生成して紙面に入れる');
-      ok((vr.html ?? '').split('class="page').length - 1 === 22, '⑮ 写真・グラフを入れても 21 の紙面 + AI解析の全文 (2026-12-09 P0・印刷のページ数は文章量で増える)');
+      ok(!(vr.html ?? '').includes('elith-full') && checkElithPlacement(vr.document!.elithText ?? [], vr.html ?? '').ok, '⑮ 写真・グラフを入れても見本の紙面に受領原稿を配置 (末尾の全文ページは作らない・ページ数は文章量で増える)');
       const vfail = await runReportV2(new MemorySource(vb), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS,
         displayName: 'x', synthetic: true, llm: stubTransport('ok'), visuals: { imageClient: { generate: async () => { throw new Error('down'); } } } });
       ok(vfail.generation.status === 'needs_review' && vfail.generation.unresolved.some((i) => i.code === 'photos_missing'), '⑮ 写真が 1 枚も作れない回は photos_missing で needs_review (完成扱いにしない)');
@@ -604,11 +614,11 @@ async function main() {
       ok(g11.bundle.references.length === 11 && !g11.bundle.references.some((r) => /旧世代/.test(r.title)), '⑲ 選定世代の 11 件だけ (旧世代を混ぜない)');
       ok(g10.bundle.references.length === 2 && g10.bundle.references.every((r) => /旧世代/.test(r.title)), '⑲ 旧世代を選べば旧世代の 2 件だけ');
       const html = g11.html ?? '';
-      const refsPage = html.slice(html.lastIndexOf('class="refs"'));
+      const refsPage = html.slice(html.indexOf('data-slot="refs"'));
       // 2026-12-09 P0: 参考資料は受領の references を受領どおり全文で出す (資料名と URL の行がそのまま並ぶ)
       ok(SYN_REFERENCES_1129.every((r) => refsPage.includes(r.title.replace(/&/g, '&amp;'))) && (refsPage.match(/data-elk="references"/g) ?? []).length === 23, '⑲ 最終ページに受領の参考資料を全行 (11 件・余分なし)');
       ok(SYN_REFERENCES_1129.every((r) => refsPage.includes(`href="${r.url}"`)), '⑲ HTML では URL をリンクにする');
-      ok(!/s3:\/\/|output\/user\/|\.json/.test(refsPage.slice(0, refsPage.indexOf('</ol>'))), '⑲ 参考資料に内部パスを出さない');
+      ok(!/s3:\/\/|output\/user\/|\.json/.test(refsPage.replace(/<script>[\s\S]*$/, '')), '⑲ 参考資料に内部パスを出さない');
       // 日本語書体: 自前配信 (外部 CDN なし)・3 書体・読み込みを待ってから改ページを計算
       ok(['NotoSansCJKjp-Regular', 'NotoSansCJKjp-Bold', 'NotoSerifCJKjp-Bold'].every((n) => html.includes(`/fonts/report-v2/${n}.woff2`)
         && existsSync(join(process.cwd(), 'public/fonts/report-v2', `${n}.woff2`))), '⑲ 日本語書体 3 つを @font-face で自前配信');
