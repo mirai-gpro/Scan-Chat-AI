@@ -10,11 +10,13 @@ import { runLiveReportV2 } from '../../../lib/report-v2/live-run';
 import { S3Source } from '../../../lib/report-v2/s3-source';
 import { fillMissingPhotos, reportImageClient, runImageProbe } from '../../../lib/report-v2/image-probe';
 import { runSyntheticOnce } from '../../../lib/report-v2/synthetic-run';
+import { rerenderStored, storedSourceKind } from '../../../lib/report-v2/rerender';
 import { runReproduceOnce } from '../../../lib/report-v2/reproduce-run';
 import { preflightGate } from '../../../lib/report-v2/gemini-preflight';
 import { fillVisualsOnce, reviseStoredOnce } from '../../../lib/report-v2/chapter-revise';
 import { geminiTransport } from '../../../lib/report-v2/llm';
 import { REPORT_V2_DEFAULT_MODEL } from '../../../lib/report-v2/llm';
+import { buildSyntheticFiles, MemorySource } from '../../../lib/report-v2/synthetic-fixture';
 
 export const prerender = false;
 export const config = { maxDuration: 800 };
@@ -126,9 +128,13 @@ export const GET: APIRoute = async ({request}) => {
   // 組版を変えた配備では、保存済みの報告書を組版だけ作り直す (文章・写真・グラフは再生成しない)。
   // 実データの見本再現 (発注者指示 2026-12-06): 固定した 1 受領世代を、コミットごとに 1 回だけ。
   // 先に本番キーで最小の 1 回 (患者データなし) を確かめ、200 のときだけ実データを生成する (429 で空振りしない)。
-  // 【2026-12-09 停止・発注者承認】保存済み報告書の自動作り直し (rerenderStored) は呼ばない。
-  // 再開は発注者の別途判断。関数とテストは残す (手動・Preview での検証用)。
-  const rerendered: unknown[] = [];
+  // 【2026-12-09 再開・発注者指示「既存の報告書も新しい紙面で作り直して」】保存済み報告書を組版だけ作り直す
+  // (文章・写真・グラフは再生成しない)。LLM を使わず安いので、改訂・見本再現・写真より先に毎回行う。
+  // 全文照合の結果は記録だけで公開状態は変えない (#429 の停止はそのまま)。
+  const rerendered = await rerenderStored(db, { limit: 3, sourceFor: async (r) => {
+    const kind = storedSourceKind(r.source_key);
+    return kind === 'synthetic' ? new MemorySource(buildSyntheticFiles()) : kind === 's3' ? new S3Source(r.diagnostic_user_id) : null;
+  } }).catch((e) => [{ status: 'failed', error: String(e).slice(0, 120) }]);
   const gate = await preflightGate(db, import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL)
     .catch((e) => ({ ok: false, result: null, cached: false, error: String(e).slice(0, 120) }));
   const reproduce = gate.ok

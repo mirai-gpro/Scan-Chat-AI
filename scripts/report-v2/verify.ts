@@ -673,7 +673,8 @@ async function main() {
         `⑲ 受領を読めない行が先頭に並んでも、後ろの行の作り直しを止めない (${rr2.map((x) => x.id + ':' + x.status).join(',')})`);
       const wsrc = readFileSync('src/pages/api/cron/report-v2-worker.ts', 'utf8');
       // 2026-12-09 停止 (発注者承認): worker は保存済み報告書を自動で作り直さない・作り直しは公開状態を変えない
-      ok(!/rerenderStored\(/.test(wsrc), '⑲ 停止: worker は rerenderStored を呼ばない (自動作り直し停止)');
+      // 2026-12-09 再開 (発注者指示「既存の報告書も新しい紙面で作り直して」): 作り直しは改訂・見本再現より先に毎回
+      ok(/rerenderStored\(/.test(wsrc) && wsrc.indexOf('rerenderStored(db') < wsrc.indexOf('preflightGate(db'), '⑲ 再開: worker は保存済み報告書を組版だけ作り直す (LLM の事前確認より先)');
       ok(rows2.filter((r: any) => r.id.startsWith('ok')).every((r: any) => r.status === 'ready'), '⑲ 停止: 作り直しで公開状態 (status) を変えない');
       ok(!/(status\s*[:=]|\?)\s*[^\n;]*'needs_review'/.test(readFileSync('src/lib/report-v2/rerender.ts', 'utf8').replace(/\/\/.*$/gm, '').replace(/\.in\('status'[^)]*\)/g, '')), '⑲ 停止: rerender は needs_review を書かない');
       const psrc = readFileSync('src/lib/report-v2/pipeline.ts', 'utf8');
