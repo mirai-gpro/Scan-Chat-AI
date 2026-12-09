@@ -173,6 +173,8 @@ async function main() {
           const pk = pickInfoSlot(P, slot);
           const unf = new RegExp(`data-unfilled="${slot}"`).test(r.html);
           ok(pk.status === 'filled' ? !unf : unf, `② 最終仕上げ: 情報表示欄 ${slot} は対応表の原文があれば掲載し、無いときだけ未充足 (${pk.status}${pk.reason ? `: ${pk.reason}` : ''})`);
+          for (const it of pk.items.filter((x) => x.text !== undefined)) // 文単位の再掲は原文の 1 文そのまま (切り詰め・言い換えなし)
+            ok(it.ref.line.display.includes(it.text!) && /\u3002$/.test(it.text!) && r.html.includes(`data-elc="${it.key}:${it.ref.n}">${it.text!.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}<`), `② 最終確認: ${slot} の再掲は原稿の 1 文をそのまま (${it.key}:${it.ref.n})`);
         }
         ok(!/match:|RegExp|\.test\(/.test(readFileSync('src/lib/report-v2/info-slots.ts', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '② 最終仕上げ: 情報表示欄の対応は語の一致で文を拾わない (章・小見出し・段落の表だけ)');
         const ss = seg('summary');

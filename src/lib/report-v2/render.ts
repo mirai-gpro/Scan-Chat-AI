@@ -188,8 +188,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     // 再掲 (data-elc): 原文の主たる掲載は別の場所にある欄 (表紙・別ページの原稿)
     const pk = E ? pickInfoSlot(E, slot) : null;
     if (!pk || pk.status !== 'filled') return `<div class="card" data-unfilled="${slot}"><h3>${esc(title)}</h3></div>`;
-    const key = pk.subs[0].key;
-    return card(title, `<ul class="dots ${tone}">${pk.refs.filter((r) => r.line.kind === 'p').map((r) => copyEl(key, r, 'li')).join('')}</ul>`);
+    return card(title, `<ul class="dots ${tone}">${pk.items.filter((it) => it.ref.line.kind === 'p').map((it) => copyEl(it.key, it.ref, 'li', '', it.text)).join('')}</ul>`);
   };
   /** 主たる掲載 (data-elk): 対応表の原文をこの欄に置き、流し込みからは外す (同じ文を 2 度出さない) */
   const placedHere = new Set<string>();
@@ -199,7 +198,8 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const inner = pk.subs.map((x) => {
       const refs = x.body.filter((r) => pk.refs.includes(r));
       refs.forEach((r) => placedHere.add(`${x.key}:${r.n}`));
-      const whole = INFO_SLOT_RULES[slot].ref?.paragraph === undefined && refs.length === x.body.length;
+      const rr = INFO_SLOT_RULES[slot].ref;
+      const whole = !Array.isArray(rr) && rr?.paragraph === undefined && refs.length === x.body.length;
       if (whole && x.heading) placedHere.add(`${x.key}:${x.heading.n}`);
       return `${whole && x.heading ? lineEl(x.key, x.heading, 'h4', 'bk') : ''}${refs.map((r) => (r.line.kind === 'p' ? lineEl(x.key, r, 'p') : bodyHtml(x.key, [r]))).join('')}`;
     }).join('');
