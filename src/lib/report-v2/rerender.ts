@@ -53,7 +53,7 @@ export function storedSourceKind(sourceKey: string): 'synthetic' | 's3' | null {
 export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number; budgetMs?: number }): Promise<RerenderResult[]> {
   // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
   const { data, error } = await db.from('report_v2_versions')
-    .select('id,status,rv:document->>renderVersion')
+    .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
     .order('updated_at', { ascending: false }).limit(1000);
   if (error || !Array.isArray(data)) return [];
@@ -63,7 +63,14 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
   // 試行の上限は件数でなく時間 (budgetMs) で切り、作り直せた件数が limit に達するまで後ろの候補へ進む。
   const limit = opts.limit ?? 3;
   const deadline = Date.now() + (opts.budgetMs ?? 120_000);
-  const ids = (data as { id: string; rv: string | null }[]).filter((r) => r.rv !== RENDER_VERSION).map((r) => r.id);
+  // 同じ版で作り直せなかった行 (受領を読めない・組版が止まった) は記録済みなので繰り返さない (次の版の配備でまた試す)
+  const ids = (data as { id: string; rv: string | null; fv?: string | null }[]).filter((r) => r.rv !== RENDER_VERSION && r.fv !== RENDER_VERSION).map((r) => r.id);
+  /** 作り直せなかった理由を行に記録する (document・html・status・updated_at は変えない)。理由はコードと章キーだけ (原稿の文は入れない) */
+  const markFail = async (row: Row, status: string, error?: string) => {
+    const code = error ? error.split(':').slice(0, 2).join(':').replace(/[^a-z_:]/g, '').slice(0, 60) : '';
+    await db.from('report_v2_versions').update({ generation: { ...(row.generation ?? {}), rerenderFail: { render_version: RENDER_VERSION, status, code, at: new Date().toISOString() } } })
+      .eq('id', row.id).eq('updated_at', row.updated_at).then(() => undefined, () => undefined);
+  };
   const out: RerenderResult[] = [];
   for (const id of ids) {
     if (out.filter((r) => r.status === 'rerendered').length >= limit || Date.now() > deadline) break;
@@ -78,7 +85,7 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
       if (refs) doc.references = refs;
       // Elith 受領原稿の全文 (2026-12-09 P0)。読めない回は書き換えない (版も上げない = 次の起動でやり直す)。
       const es = src && gen ? await elithSourceFromSource(src, gen) : null;
-      if (!es && !doc.elithText?.length) { out.push({ id: row.id, sourceKey: row.source_key, status: 'source_unreadable' }); continue; }
+      if (!es && !doc.elithText?.length) { out.push({ id: row.id, sourceKey: row.source_key, status: 'source_unreadable' }); await markFail(row, 'source_unreadable'); continue; }
       if (es) { doc.elithText = es.sections; doc.elithUndisplayedKeys = es.otherKeys; doc.elithHealthAge = es.healthAge; }
       doc.renderVersion = RENDER_VERSION;
       const html = renderReportV2(doc, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
@@ -94,7 +101,9 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
       out.push(upd.data ? { id: row.id, sourceKey: row.source_key, status: 'rerendered', references: doc.references.length, refsFrom: refs ? 'source' : 'kept', fullText: gate.summary }
         : { id: row.id, sourceKey: row.source_key, status: 'lost' });
     } catch (e) {
-      out.push({ id: row.id, sourceKey: row.source_key, status: 'failed', error: String(e instanceof Error ? e.message : e).slice(0, 200) });
+      const msg = String(e instanceof Error ? e.message : e).slice(0, 200);
+      out.push({ id: row.id, sourceKey: row.source_key, status: 'failed', error: msg });
+      await markFail(row, 'failed', msg);
     }
   }
   return out;
