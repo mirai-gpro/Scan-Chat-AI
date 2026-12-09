@@ -385,8 +385,8 @@ async function main() {
     }
     { // 2026-12-09 追加指示: 見本の情報表示欄は記入欄にしない。Elith 原文の再掲 (data-elc) か、未充足 (data-unfilled) として枠を残す
       const heads = ['\u3059\u3067\u306b\u826f\u3044\u7fd2\u6163', '\u65e2\u306b\u3067\u304d\u3066\u3044\u308b\u3053\u3068', '\u6539\u5584\u3057\u305f\u3044\u3053\u3068'];
-      ok(heads.every((h) => html.includes(`<h3>${h}</h3>`) && !html.includes(`<h3>${h}</h3><div class="lines">`)), '⑩ 追加指示: 見本の情報表示欄は記入欄にしない (枠は残す)');
-      ok(heads.every((h) => new RegExp(`<h3>${h}</h3>(?:<ul[^>]*><li[^>]*data-elc|</div>)`).test(html) || new RegExp(`data-unfilled="[^"]+"><h3>${h}</h3>`).test(html)), '⑩ 追加指示: 情報表示欄の中身は Elith 原文の再掲か、未充足の記録');
+      ok(heads.every((h) => !html.includes(`<h3>${h}</h3><div class="lines">`)), '⑩ 追加指示: 見本の情報表示欄は記入欄にしない');
+      ok(heads.every((h) => !html.includes(`<h3>${h}</h3>`) || new RegExp(`<h3>${h}</h3>(?:<ul[^>]*><li[^>]*data-elc|<p[^>]*data-el[kc])`).test(html)), '⑩ 強調・空欄: 情報表示欄は Elith 原文があるときだけ出し、中身の無い枠は出さない');
     }
     const visible = html.replace(/<style>[\s\S]*?<\/style>/, '').replace(/<[^>]+>/g, ' ');
     for (const w of ['S3', 'JSON', 'Elith', SYN_UID, 'report_text', 'needs_review', 'fact_id', 'stub:ok']) ok(!visible.includes(w), `⑩ 顧客の紙面に「${w}」を出さない`);

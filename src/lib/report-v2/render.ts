@@ -27,6 +27,7 @@ import { CHART_CSS, renderChart } from './charts';
 import type { ChartSlot, ChartSpec } from './visuals';
 import { orderedTrendSeries, programTrendChart } from './visuals';
 import { prioritizeBrief } from './brief';
+import { applyEmphasis, resolveEmphasis } from './emphasis';
 
 export interface RenderAssets {
   /** 日本語書体の配信元 (既定 '' = 同じオリジンの /fonts/report-v2/)。PDF 化の道具は同じパスを手元のファイルで返す。 */
@@ -71,7 +72,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-09i';
+export const RENDER_VERSION = 'render-2026-12-09j';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -183,18 +184,20 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const firstSentence = (t: string) => (t.match(/^[^\u3002]+\u3002/) ?? [t])[0];
   // 【2026-12-09 最終仕様】Elith 配置では LLM の文を置かない。見本の枠・チェック欄・記入欄はそのまま残し、
   // 中身は Elith 原稿の再掲 (data-elc) か、利用者が書き込む空欄にする (代わりの文は作らない)。
+  /** 中身の無い情報カードは見出し・枠・余白ごと出さない (2026-12-09 発注者指示)。監査用の印だけ残す (表示されない) */
+  const hiddenSlot = (slot: InfoSlot, status?: string) => `<!--unfilled:${slot}:${status ?? 'unsupported'}-->`;
   /** 情報表示欄: Elith 原稿の文を再掲 (info-slots.ts の規則)。当たる文が無ければ見出しだけの枠 (未充足として data-unfilled) */
   const infoCard = (title: string, slot: InfoSlot, tone: 'good' | 'warn') => {
     // 再掲 (data-elc): 原文の主たる掲載は別の場所にある欄 (表紙・別ページの原稿)
     const pk = E ? pickInfoSlot(E, slot) : null;
-    if (!pk || pk.status !== 'filled') return `<div class="card" data-unfilled="${slot}"><h3>${esc(title)}</h3></div>`;
+    if (!pk || pk.status !== 'filled') return hiddenSlot(slot, pk?.status);
     return card(title, `<ul class="dots ${tone}">${pk.items.filter((it) => it.ref.line.kind === 'p').map((it) => copyEl(it.key, it.ref, 'li', '', it.text)).join('')}</ul>`);
   };
   /** 主たる掲載 (data-elk): 対応表の原文をこの欄に置き、流し込みからは外す (同じ文を 2 度出さない) */
   const placedHere = new Set<string>();
   const slotCard = (title: string, slot: InfoSlot, cls = 'card') => {
     const pk = E ? pickInfoSlot(E, slot) : null;
-    if (!pk || pk.status !== 'filled') return `<div class="${cls}" data-unfilled="${slot}"><h3>${esc(title)}</h3></div>`;
+    if (!pk || pk.status !== 'filled') return hiddenSlot(slot, pk?.status);
     const inner = pk.subs.map((x) => {
       const refs = x.body.filter((r) => pk.refs.includes(r));
       refs.forEach((r) => placedHere.add(`${x.key}:${r.n}`));
@@ -329,7 +332,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const keepC = slotCard(L.strengths, 'summaryKeep');
     const checkC = slotCard(L.improvements, 'summaryCheck');
     const pri = pickInfoSlot(E, 'summaryPriority');
-    let priHtml = `<div class="note strong" data-unfilled="summaryPriority"><b>${esc(L.priority)}</b></div>`;
+    let priHtml = hiddenSlot('summaryPriority', pri.status);
     if (pri.status === 'filled') {
       const x = pri.subs[0];
       x.body.forEach((r) => placedHere.add(`${x.key}:${r.n}`));
@@ -718,8 +721,14 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   }
 
   const footer = `${L.footer}${doc.draft ? L.footerDraft : ''}`;
+  // 中身の無い情報カードだけが入っていた並び (2 列・段) は器ごと外す (空いた隙間を残さない)
+  let body = pages.join('\n')
+    .replace(/<div class="g2[^"]*">((?:<!--unfilled:[^>]*-->)+)<\/div>/g, '$1')
+    .replace(/<div class="blk[^"]*">((?:<!--unfilled:[^>]*-->)+)<\/div>/g, '$1');
+  // 重要文の強調 (emphasis.ts の位置表だけ・文字は変えない)
+  if (E) body = applyEmphasis(body, resolveEmphasis(E).targets).html;
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(L.reportTitle)}</title>
-<style>${fontFaces((assets.fontBase ?? '').replace(/\/$/, ''))}${CSS.replace('__FOOTER__', footer.replace(/["\\]/g, ''))}${CHART_CSS}</style></head><body>${pages.join('\n')}<script>${FIT_JS}</script></body></html>`;
+<style>${fontFaces((assets.fontBase ?? '').replace(/\/$/, ''))}${CSS.replace('__FOOTER__', footer.replace(/["\\]/g, ''))}${CHART_CSS}</style></head><body>${body}<script>${FIT_JS}</script></body></html>`;
 }
 
 
@@ -788,6 +797,9 @@ h1 { font-size: 21pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0
 .dots li::before { content: ""; position: absolute; left: 0; top: 1.9mm; width: 2.2mm; height: 2.2mm; border-radius: 50%; background: #2a7c80; }
 .dots.warn li::before { background: #a8835a; }
 .note { background: #eef2f1; border-left: 3px solid #2a7c80; border-radius: 0 8px 8px 0; padding: 3mm 4mm; color: #4f5a5c; font-size: 8.5pt; margin: 3.5mm 0; break-inside: avoid; }
+.g2 > :only-child { grid-column: 1 / -1; }
+mark.em { background: #dcefee; color: inherit; font-weight: 700; padding: .06em 0; border-radius: 3px; box-shadow: .22em 0 0 #dcefee, -.22em 0 0 #dcefee; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+mark.em.em-g { background: #f7edd3; box-shadow: inset 2px 0 0 #c49a4a, .22em 0 0 #f7edd3; border-radius: 0 3px 3px 0; padding-left: .45em; }
 .note.warm { background: #fbf4ea; border-left-color: #a8835a; } .note.strong { font-size: 9.5pt; color: #1d2b33; }
 .muted { color: #7d8585; font-size: 8.5pt; } .fine { color: #7d8585; font-size: 7.5pt; margin-top: 4mm; }
 .photo { height: 26mm; border-radius: 10px; background-size: cover; background-position: center; margin: 0 0 4mm 40%; }

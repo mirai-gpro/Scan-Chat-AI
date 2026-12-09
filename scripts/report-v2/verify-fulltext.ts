@@ -19,6 +19,7 @@ import { INFO_SLOT_RULES, pickInfoSlot } from '../../src/lib/report-v2/info-slot
 import { checkElithFullText, elithLines, extractElithSource, fullTextCheckMarkdown, removedOnlyMarkers, type ElithSource } from '../../src/lib/report-v2/elith-fulltext';
 import { checkElithPlacement, planElithLayout } from '../../src/lib/report-v2/elith-layout';
 import { stubTransport } from './stub-llm';
+import { applyEmphasis, resolveEmphasis } from '../../src/lib/report-v2/emphasis';
 
 const PINS = { HealthCheckupData: '2025_12_25', HealthAgeData: '2025_12_25', Other: '2026_09_02', GeneticTestResultData: '2026_10_05', LifestyleQuestionnaireData: '2026_10_05' } as const;
 let pass = 0; const fails: string[] = [];
@@ -171,17 +172,20 @@ async function main() {
         const P = planElithLayout(src.sections);
         for (const slot of Object.keys(INFO_SLOT_RULES).filter((k) => k !== 'dietFocus') as (keyof typeof INFO_SLOT_RULES)[]) {
           const pk = pickInfoSlot(P, slot);
-          const unf = new RegExp(`data-unfilled="${slot}"`).test(r.html);
-          ok(pk.status === 'filled' ? !unf : unf, `② 最終仕上げ: 情報表示欄 ${slot} は対応表の原文があれば掲載し、無いときだけ未充足 (${pk.status}${pk.reason ? `: ${pk.reason}` : ''})`);
+          const unf = r.html.includes(`<!--unfilled:${slot}:${pk.status}-->`);
+          const shown = new RegExp(`data-unfilled="${slot}"|data-slotcard="${slot}"><h3>[^<]*</h3></div>`).test(r.html);
+          ok(pk.status === 'filled' ? !unf : unf && !shown, `② 強調・空欄: 情報表示欄 ${slot} は原文があれば掲載し、無いときは見出し・枠ごと出さず印だけ残す (${pk.status}${pk.reason ? `: ${pk.reason}` : ''})`);
           for (const it of pk.items.filter((x) => x.text !== undefined)) // 文単位の再掲は原文の 1 文そのまま (切り詰め・言い換えなし)
-            ok(it.ref.line.display.includes(it.text!) && /\u3002$/.test(it.text!) && r.html.includes(`data-elc="${it.key}:${it.ref.n}">${it.text!.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}<`), `② 最終確認: ${slot} の再掲は原稿の 1 文をそのまま (${it.key}:${it.ref.n})`);
+            ok(it.ref.line.display.includes(it.text!) && /\u3002$/.test(it.text!) && r.html.replace(/<mark class="em(?: em-g)?">|<\/mark>/g, "").includes(`data-elc="${it.key}:${it.ref.n}">${it.text!.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}<`), `② 最終確認: ${slot} の再掲は原稿の 1 文をそのまま (${it.key}:${it.ref.n})`);
         }
         ok(!/match:|RegExp|\.test\(/.test(readFileSync('src/lib/report-v2/info-slots.ts', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '② 最終仕上げ: 情報表示欄の対応は語の一致で文を拾わない (章・小見出し・段落の表だけ)');
         const ss = seg('summary');
         ok(ss.includes('<h3>\u3067\u304d\u3066\u3044\u308b\u3053\u3068 \u2014 \u7d99\u7d9a</h3>') && ss.includes('<h3>\u6539\u5584\u30fb\u78ba\u8a8d\u304c\u5fc5\u8981</h3>') && /data-slotcard="summaryPriority"><b>\u4eca\u6708\u306e\u512a\u5148\u884c\u52d5\uff1a<\/b>/.test(ss), '② 見本 p3: 「できていること — 継続」「改善・確認が必要」「今月の優先行動」の枠');
         ok(/data-slotcard="summaryKeep">[\s\S]*?data-elk="summary"/.test(ss), '② 見本 p3: 枠の中身は総評の原文 (主たる掲載)');
         const fd = seg('food');
-        ok(fd.includes('<h3>\u554f\u8a3a\u3067\u3067\u304d\u3066\u3044\u308b\u3053\u3068</h3>') && fd.includes('<h3>\u6539\u5584\u5019\u88dc</h3>'), '② 見本 p8: 「問診でできていること」「改善候補」の枠');
+        const fh = pickInfoSlot(P, 'foodHave').status === 'filled', ft = pickInfoSlot(P, 'foodTry').status === 'filled';
+        ok(fd.includes('<h3>\u554f\u8a3a\u3067\u3067\u304d\u3066\u3044\u308b\u3053\u3068</h3>') === fh && fd.includes('<h3>\u6539\u5584\u5019\u88dc</h3>') === ft, '② 見本 p8: 「問診でできていること」「改善候補」は中身があるときだけ枠を出す');
+        ok(!/<div class="g2[^"]*">(?:<!--unfilled:[^>]*-->)+<\/div>/.test(r.html) && !/<div class="g2[^"]*"><\/div>/.test(r.html), '② 強調・空欄: 中身の無いカードだけの並びは器ごと外す (空いた隙間を残さない)');
         const hm = seg('health');
         ok(/data-slotcard="hmRecords"><h3>\u5065\u5eb7\u7ba1\u7406\u306e\u8a18\u9332<\/h3>[\s\S]*?data-elk="lifestyle"/.test(hm) && /data-slotcard="hmNutrition"><h3>\u6804\u990a\u30fb\u6c34\u5206\u306e\u78ba\u8a8d<\/h3>[\s\S]*?data-elk="nutrients"/.test(hm), '② 見本 p16: 「健康管理の記録」「栄養・水分の確認」の枠に受領の健康管理習慣・栄養素の原文');
       }
@@ -191,13 +195,25 @@ async function main() {
       ok(sheets.length >= 4 && sheets.every((t) => [...t.matchAll(/<tr><td>([\s\S]*?)<\/td>/g)].every((c) => c[1] === '' || fixedRows.has(c[1]) || /^<span data-elc="[^"]+"[^>]*>[^<]+<\/span>$/.test(c[1]))),
         '② 見本 p17-19: チェックシートの行は見本の承認済み定型項目か Elith の再掲 (data-elc) だけ');
       ok(APPROVED.sheetDiet.every((t) => sheets.some((x) => x.includes(`<td>${t}</td>`))) && APPROVED.sheetLife.every((t) => sheets.some((x) => x.includes(`<td>${t}</td>`))), '② 見本 p17・p19: 食事・生活管理の定型項目がそろう');
-      for (const [slot, t] of [['diet', 'すでに良い習慣'], ['exercise', '既にできていること'], ['exercise', '改善したいこと'], ['sleep', '継続したい習慣'], ['sleep', '確認・改善したい習慣']] as const)
-        ok(seg(slot).includes(`<h3>${t}</h3>`), `② 見本: ${slot} ページに「${t}」の枠が残る`);
+      for (const [slot, t, is] of [['diet', 'すでに良い習慣', 'dietGood'], ['exercise', '既にできていること', 'exGood'], ['exercise', '改善したいこと', 'exImprove'], ['sleep', '継続したい習慣', 'sleepKeep'], ['sleep', '確認・改善したい習慣', 'sleepImprove']] as const)
+        ok(seg(slot).includes(`<h3>${t}</h3>`) === (pickInfoSlot(planElithLayout(src.sections), is).status === 'filled'), `② 見本: ${slot} ページの「${t}」は中身があるときだけ出る`);
+      { // 2026-12-09 重要文の強調: 位置表 (emphasis.ts) の文だけを、原文のまま <mark> で囲む
+        const P = planElithLayout(src.sections);
+        const { targets } = resolveEmphasis(P);
+        const marks = [...r.html.matchAll(/<mark class="em( em-g)?">([\s\S]*?)<\/mark>/g)];
+        const plain = (x: string) => x.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+        ok(marks.length > 0 && marks.every((m) => targets.some((t) => t.text === plain(m[2]) && (t.tone === 'gold') === !!m[1])), `② 強調: 囲んだ文はすべて位置表の文そのもの (${marks.length} 箇所)`);
+        ok(marks.filter((m) => m[1]).every((m) => targets.find((t) => t.text === plain(m[2]))?.key === 'medical_visit'), '② 強調: ゴールドは医療受診の目安「最優先の所見」だけ');
+        const bare = r.html.replace(/<mark class="em(?: em-g)?">|<\/mark>/g, '');
+        ok(applyEmphasis(bare, targets).html === r.html, '② 強調: 強調は <mark> を挿すだけ (外すと元の紙面と同一・文字の追加・削除なし)');
+        const missed = resolveEmphasis(P).missed;
+        console.log(`  強調: 位置表 ${targets.length + missed.length} 件中 原稿に当たった ${targets.length} 件 / 紙面で囲めた ${marks.length} 箇所 / 当たらなかった規則 ${missed.length}`);
+      }
       const nb = f.match(/<p class="next">[\s\S]*?<\/p>/g) ?? [];
       ok(nb.length > 0 && nb.every((x) => /data-elc="medical_visit:/.test(x)), '② 見本 p6: 次の行動は受領「医療受診の目安」の原文 (data-elc) で、文を作らない');
       ok(/\[\]\.every\.call\(nf\.children,isNote\)\)nf\.insertBefore\(f\.lastElementChild/.test(r.html), '② 注記だけのページを作らない (送り先が注記だけなら直前の段を一緒に送る)');
       const unesc = (x: string) => x.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
-      const badCopies = [...r.html.matchAll(/data-elc="([^":]+):(\d+)"[^>]*>([^<]*)</g)].filter(([, k, n, t]) => {
+      const badCopies = [...r.html.replace(/<mark class="em(?: em-g)?">|<\/mark>/g, "").matchAll(/data-elc="([^":]+):(\d+)"[^>]*>([^<]*)</g)].filter(([, k, n, t]) => {
         const sec = src.sections.find((x) => x.key === k); const ln = sec ? elithLines(sec.text)[Number(n)] : undefined;
         return !ln || !t || !ln.display.includes(unesc(t));
       });
