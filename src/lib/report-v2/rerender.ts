@@ -7,6 +7,7 @@
  * - `document.renderVersion` が `RENDER_VERSION` と違う行だけが対象。1 回の起動で数件ずつ。
  */
 import { parseReferences } from './evidence';
+import { extractElithSource, fullTextGate, type ElithSource } from './elith-fulltext';
 import { renderReportV2, RENDER_VERSION } from './render';
 import type { ReportSource } from './source';
 import type { ReportV2Document, Reference } from './types';
@@ -25,7 +26,17 @@ export async function referencesFromSource(src: ReportSource, generation: string
   } catch { return null; }
 }
 
-export interface RerenderResult { id: string; sourceKey: string; status: 'rerendered' | 'failed' | 'lost'; references?: number; refsFrom?: 'source' | 'kept'; error?: string }
+/** 受領 report_text.json (その世代の 1 ファイルだけ) の顧客向け原稿。読めなければ null。 */
+export async function elithSourceFromSource(src: ReportSource, generation: string): Promise<ElithSource | null> {
+  if (!/^\d{4}_\d{2}_\d{2}$/.test(generation)) return null;
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(await src.read('output', `date/${generation}/report_text.json`)));
+    const s = extractElithSource(raw);
+    return s.sections.length ? s : null;
+  } catch { return null; }
+}
+
+export interface RerenderResult { id: string; sourceKey: string; status: 'rerendered' | 'failed' | 'lost' | 'source_unreadable'; references?: number; fullText?: Record<string, unknown>; refsFrom?: 'source' | 'kept'; error?: string }
 
 export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number }): Promise<RerenderResult[]> {
   // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
@@ -48,15 +59,22 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
       const src = gen ? await opts.sourceFor(row).catch(() => null) : null;
       const refs = src && gen ? await referencesFromSource(src, gen) : null;
       if (refs) doc.references = refs;
+      // Elith 受領原稿の全文 (2026-12-09 P0)。読めない回は書き換えない (版も上げない = 次の起動でやり直す)。
+      const es = src && gen ? await elithSourceFromSource(src, gen) : null;
+      if (!es && !doc.elithText?.length) { out.push({ id: row.id, sourceKey: row.source_key, status: 'source_unreadable' }); continue; }
+      if (es) { doc.elithText = es.sections; doc.elithUndisplayedKeys = es.otherKeys; }
       doc.renderVersion = RENDER_VERSION;
       const html = renderReportV2(doc, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
+      const gate = fullTextGate(doc, html);
       const now = new Date().toISOString();
       const rr = [...(((row.generation as { rerenders?: unknown[] } | null)?.rerenders) ?? []),
-        { at: now, render_version: RENDER_VERSION, references: doc.references.length, refs_from: refs ? 'source' : 'kept' }].slice(-10);
-      const upd = await db.from('report_v2_versions').update({ html, document: doc, generation: { ...(row.generation ?? {}), rerenders: rr }, updated_at: now })
+        { at: now, render_version: RENDER_VERSION, references: doc.references.length, refs_from: refs ? 'source' : 'kept', elith_fulltext: gate.summary }].slice(-10);
+      // 1 行でも欠け・変わっていれば公開しない (needs_review)
+      const status = gate.check.ok ? row.status : 'needs_review';
+      const upd = await db.from('report_v2_versions').update({ html, document: doc, status, generation: { ...(row.generation ?? {}), rerenders: rr, elithFullText: gate.summary }, updated_at: now })
         .eq('id', row.id).eq('updated_at', row.updated_at).select('id').maybeSingle();
       if (upd.error) throw new Error(String(upd.error.message ?? upd.error).slice(0, 200));
-      out.push(upd.data ? { id: row.id, sourceKey: row.source_key, status: 'rerendered', references: doc.references.length, refsFrom: refs ? 'source' : 'kept' }
+      out.push(upd.data ? { id: row.id, sourceKey: row.source_key, status: 'rerendered', references: doc.references.length, refsFrom: refs ? 'source' : 'kept', fullText: gate.summary }
         : { id: row.id, sourceKey: row.source_key, status: 'lost' });
     } catch (e) {
       out.push({ id: row.id, sourceKey: row.source_key, status: 'failed', error: String(e instanceof Error ? e.message : e).slice(0, 200) });

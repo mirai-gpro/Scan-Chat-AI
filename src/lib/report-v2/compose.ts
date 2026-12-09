@@ -87,6 +87,8 @@ export function assembleDocument(
     lifestyle: ls.map((f) => ({ factId: f.factId, question: f.name, answer: String(f.value) })),
     lifestyleDate: ls[0]?.testDate ?? null,
     references: b.references,
+    elithText: b.elithSource?.sections ?? [],
+    elithUndisplayedKeys: b.elithSource?.otherKeys ?? [],
     audit: { reviewFlags: b.flags },
     draft: true,
     brief: buildReportBrief(b),

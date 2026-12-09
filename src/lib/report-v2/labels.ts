@@ -109,6 +109,9 @@ export const L = {
   dateNotes: '検査結果を振り返るときの注意点',
   references: '参考資料',
   refsEyebrow: 'REFERENCES',
+  elithEyebrow: 'AI ANALYSIS · FULL TEXT',
+  elithTitle: 'AI解析レポート 全文',
+  subElith: 'AI解析の結果を受け取ったとおりに掲載',
   keyCheckupValues: '今回の健診で基準範囲外の値',
   // 各ページの説明行 (見本どおり見出しの下に置く固定の説明。文ではない)
   subDiet: '今月の食事のポイントと1か月の進め方',

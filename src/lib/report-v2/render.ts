@@ -15,6 +15,7 @@
  *
  * 【未了】見本 HTML ソース (CSS・写真) は未受領。色・余白は見本 PDF の目視トレース。
  */
+import { renderElithSectionBody } from './elith-fulltext';
 import { fmtNum, outOfRange, refLabel, sourceKind, valueWithUnit } from './compose';
 import { L, WEEKDAYS, jpDate } from './labels';
 import { NOTICES, PREVIEW_BANNERS } from './notices';
@@ -65,7 +66,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-07b';
+export const RENDER_VERSION = 'render-2026-12-09a';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -324,8 +325,21 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     ${m.review.dateNotes.some((x) => x.text) ? `<h2>${esc(L.dateNotes)}</h2><ol class="nlist">${m.review.dateNotes.filter((x) => x.text).map((n) => `<li>${tx(n)}</li>`).join('')}</ol>` : ''}
     ${doc.draft ? note(NOTICES.usage, 'warm') : ''}${note(NOTICES.disclaimer)}`, undefined, L.subReview));
 
-  // ── 21 参考資料 (印刷にも出す。見本は参考資料を含め 21 ページ) ──
-  if (doc.references.length) {
+  // ── 21 AI解析の全文 = Elith 受領原稿 (2026-12-09 P0・1 文字も削らず変えず・受領の順・ページ数は文章量に合わせて増える) ──
+  const elith = doc.elithText ?? [];
+  // 参考資料が受領の最後の章なら参考資料ページに置く (順序は変わらない)。途中にあれば全文の中のその位置に置く。
+  const elithRefs = elith.length && elith[elith.length - 1].key === 'references' ? elith[elith.length - 1] : undefined;
+  const elithBody = elithRefs ? elith.slice(0, -1) : elith;
+  const elithSection = (s: (typeof elith)[number]) => `<section class="els"><h2 class="elh" data-elh="${attr(s.key)}">${esc(s.sectionName)}</h2>${renderElithSectionBody(s)}</section>`;
+  if (elithBody.length) {
+    pages.push(page(L.elithEyebrow, L.elithTitle, null, `<div class="elith">${elithBody.map(elithSection).join('')}</div>`,
+      undefined, L.subElith).replace('<section class="page">', '<section class="page elith-full">'));
+  }
+
+  // ── 22 参考資料 (受領の references は受領どおり全文・URL もそのまま。受領に無いときだけ従来の一覧) ──
+  if (elithRefs) {
+    pages.push(page(L.refsEyebrow, L.references, null, `<div class="refs"><div class="elith">${elithSection(elithRefs)}</div></div>`, undefined, L.subRefs));
+  } else if (doc.references.length) {
     // 受領 JSON の件数・順序・資料名・URL をそのまま出す (件数で 1 ページに押し込まない。CSS の改ページに任せる)。
     pages.push(page(L.refsEyebrow, L.references, null, `<ol class="refs">${doc.references.map((r) => {
       const ok = !!r.url && /^https?:\/\//.test(r.url);
@@ -437,6 +451,11 @@ span.track { height: 5mm; background: #e4ecea; border-radius: 6px; overflow: hid
 .rows .row { display: grid; grid-template-columns: 10mm 22mm 1fr; gap: 3mm; background: #fff; border: 1px solid #e3dfd6; border-radius: 8px; padding: 2.2mm 3mm; margin-bottom: 1.6mm; }
 .rows .row:has(> b.teal:first-child) { grid-template-columns: 22mm 1fr; }
 .rn { color: #a8835a; font-weight: 700; } .teal { color: #2a7c80; }
+.elith .els { margin-bottom: 4mm; } .elith h2.elh { font-size: 12pt; margin: 5mm 0 2.5mm; padding-bottom: 1.5mm; border-bottom: 1px solid #ddd8ce; break-after: avoid; }
+.elith h4.eh { font-size: 10pt; margin: 3.5mm 0 1.5mm; color: #12303d; break-after: avoid; } .elith h4.eh1, .elith h4.eh2 { font-size: 10.5pt; }
+.elith p.ep { margin: 0 0 1.8mm; } .elith ul.el { margin: 0 0 1.8mm; padding-left: 5mm; } .elith li { margin: 0 0 .8mm; } .elith li.lv1 { margin-left: 4mm; } .elith li.lv2 { margin-left: 8mm; }
+.elith blockquote.eq { margin: 0 0 1.8mm; padding-left: 3mm; border-left: 2px solid #ddd8ce; } .elith hr.ehr { border: 0; border-top: 1px solid #e6e3dc; margin: 3mm 0; }
+.elith a.eu { color: #1f6f74; word-break: break-all; overflow-wrap: anywhere; } .elith p, .elith li, .elith h4 { overflow-wrap: anywhere; }
 .menus .menu { display: grid; grid-template-columns: 28mm 1fr; background: #fff; border: 1px solid #e3dfd6; border-radius: 10px; padding: 2.2mm 3.5mm; margin-bottom: 1.6mm; break-inside: avoid; }
 .menu .cat { color: #2a7c80; font-weight: 700; font-size: 8pt; } .menu p { margin: .5mm 0 0; font-size: 8pt; line-height: 1.5; }
 .w4 { display: grid; grid-template-columns: 18mm 1fr; background: #fff; border: 1px solid #e3dfd6; border-radius: 10px; overflow: hidden; margin-bottom: 2mm; }

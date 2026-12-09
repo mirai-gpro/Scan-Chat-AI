@@ -128,6 +128,8 @@ export interface EvidenceBundle {
   selectedGeneration: string | null;
   facts: Fact[];
   elithSections: ElithSection[];
+  /** 受領 JSON の顧客向け原稿 (本文は受領どおり・trim しない)。紙面の全文掲載に使う。 */
+  elithSource?: import('./elith-fulltext').ElithSource;
   elithHealthAge: number | null;
   references: Reference[];
   trends: TrendSeries[];
@@ -230,6 +232,10 @@ export interface ReportV2Document {
   lifestyle: { factId: string; question: string; answer: string }[];
   lifestyleDate: string | null;
   references: Reference[];
+  /** Elith 受領 JSON の顧客向け原稿 (受領の順・本文は受領どおり)。紙面に全文を出す (2026-12-09 P0)。 */
+  elithText?: import('./elith-fulltext').ElithTextSection[];
+  /** 受領 JSON のうち表示していないキー (あれば全文掲載の検証で FAIL)。 */
+  elithUndisplayedKeys?: string[];
   audit: { reviewFlags: ReviewFlag[] };
   /** 承認前は true (フッタに「試作版・医学的内容確認前」)。 */
   draft: boolean;

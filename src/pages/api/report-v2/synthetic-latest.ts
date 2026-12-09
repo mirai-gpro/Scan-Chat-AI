@@ -42,6 +42,7 @@ export const GET: APIRoute = async ({ url }) => {
   }
   if (url.searchParams.get('reproduce') === '1') return reproduceSummary(sb);
   if (url.searchParams.get('revised') === '1') return revisedSummary(sb);
+  if (url.searchParams.get('fulltext') === '1') return fullTextSummary(sb);
   if (url.searchParams.get('live') === '1') return liveSummary(sb, Number(url.searchParams.get('days') || 7));
   // ?model=gemini-3.5-flash でモデルごとの最新 (比較用)。英数字と . - だけ受ける
   const mq = url.searchParams.get('model') ?? '';
@@ -103,6 +104,37 @@ async function liveSummary(sb: any, daysRaw: number) {
  * 章だけの改訂 (`chapter-revise.ts`) の最新 1 件の**件数とコードだけ** (2026-12-07)。
  * 本文・項目名・値・uid・キー・どの系統が範囲外かは返さない。
  */
+/**
+ * Elith 受領原稿の全文掲載の検証結果 (2026-12-09 P0)。表示中の版 (受領ごとに最新 1 行) の**件数だけ**。
+ * uid・本文・行の中身は返さない。
+ */
+async function fullTextSummary(sb: any) {
+  const res = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+  const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
+    .select('diagnostic_user_id,source_key,status,completed_at,rv:document->>renderVersion,ft:generation->elithFullText')
+    .in('status', ['ready', 'needs_review']).not('document', 'is', null).not('source_key', 'like', 'synthetic:%')
+    .order('completed_at', { ascending: false }).limit(500);
+  if (error || !Array.isArray(data)) return res({ status: 'lookup_failed' }, 503);
+  const receiptOf = (k: string) => k.replace(/^revised:[^:]+:/, '').replace(/^reproduce:[^:]+:/, '');
+  const seen = new Set<string>();
+  const rows: { status: string; rv: string | null; ft: Record<string, number | boolean> | null }[] = [];
+  for (const r of data as { diagnostic_user_id: string; source_key: string; status: string; rv: string | null; ft: Record<string, number | boolean> | null }[]) {
+    const k = `${r.diagnostic_user_id}|${receiptOf(r.source_key)}`;
+    if (seen.has(k)) continue; seen.add(k); rows.push(r);
+  }
+  const { RENDER_VERSION } = await import('../../../lib/report-v2/render');
+  const checked = rows.filter((r) => r.ft && typeof r.ft.ok === 'boolean');
+  const n = (f: string) => checked.reduce((a, r) => a + Number(r.ft?.[f] ?? 0), 0);
+  return res({
+    render_version: RENDER_VERSION, displayed: rows.length, checked: checked.length,
+    pass: checked.filter((r) => r.ft!.ok === true).length, fail: checked.filter((r) => r.ft!.ok !== true).length,
+    not_yet: rows.filter((r) => !(r.ft && typeof r.ft.ok === 'boolean')).length,
+    old_render: rows.filter((r) => r.rv !== RENDER_VERSION).length, needs_review: rows.filter((r) => r.status === 'needs_review').length,
+    totals: { textLines: n('textLines'), shown: n('shown'), missing: n('missing'), altered: n('altered'), outOfOrder: n('outOfOrder'), duplicated: n('duplicated'),
+      urlsExpected: n('urlsExpected'), urlsShown: n('urlsShown'), undisplayedKeys: n('undisplayed_keys'), headingsMissing: n('headings_missing') },
+  });
+}
+
 async function revisedSummary(sb: any) {
   const { data, error } = await sb.schema('diagnosis').from('report_v2_versions')
     .select('source_key,status,error,attempt_count,started_at,completed_at,rev:generation->chapterRevision,brief:document->brief,html')
