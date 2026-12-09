@@ -7,6 +7,7 @@ import type {APIRoute} from 'astro';
 import {resolveViewer, viewerPathPrefix} from '../lib/viewer';
 import {refreshConfig, cfg} from '../lib/app-config';
 import {saveBarHtml} from '../lib/report-v2/save-bar';
+import {withChecks} from '../lib/report-v2/checks-inject';
 import {createHash} from 'node:crypto';
 import {viewModeFromRequest, shouldUseDemoData} from '../lib/view-mode';
 import {SYN_UID} from '../lib/report-v2/synthetic-fixture';
@@ -47,14 +48,14 @@ export const GET: APIRoute = async (ctx) => {
   // 操作帯 (PDF にして保存する) は紙面の外。保存済みの紙面には手を入れず、配信時に差し込む。
   const body = String(data.html);
   const bar = saveBarHtml(viewerPathPrefix(v), String(cfg('ui.save_steps') ?? ''));
-  const html = body.replace(/<body([^>]*)>/, (m) => m + bar).replace('</body>', '<script src="/report-v2-print.js" defer></script></body>');
+  const html = withChecks(body.replace(/<body([^>]*)>/, (m) => m + bar)).replace('</body>', '<script src="/report-v2-print.js" defer></script></body>');
   // 紙面自身のインラインスクリプト (改ページの調整) は内容のハッシュで許可する。'unsafe-inline' にはしない。
   const hashes = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)]
     .map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`).join(' ');
   return new Response(html,{
     headers:{'content-type':'text/html; charset=utf-8','cache-control':'private, no-store',
       'x-content-type-options':'nosniff','referrer-policy':'no-referrer',
-      'content-security-policy':`default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self' ${hashes}; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`}
+      'content-security-policy':`default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self' ${hashes}; connect-src 'self'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`}
   });
 };
 

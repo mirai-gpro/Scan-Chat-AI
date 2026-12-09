@@ -189,7 +189,7 @@ async function fullTextRows(sb: any) {
   const res = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   const db = sb.schema('diagnosis');
   const { data, error } = await db.from('report_v2_versions')
-    .select('diagnostic_user_id,source_key,status,completed_at,updated_at,rv:document->>renderVersion,has_elith:document->elithText->0->>key,rf:generation->rerenderFail,ft_ok:generation->elithFullText->>ok')
+    .select('diagnostic_user_id,source_key,status,completed_at,updated_at,rv:document->>renderVersion,has_elith:document->elithText->0->>key,rf:generation->rerenderFail,rt:generation->rerenderTry,ft_ok:generation->elithFullText->>ok')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
     .not('source_key', 'like', 'synthetic:%').not('source_key', 'like', 'image-probe:%')
     .order('completed_at', { ascending: false }).limit(500);
@@ -211,7 +211,9 @@ async function fullTextRows(sb: any) {
       has_elith_text: !!r.has_elith, fulltext_ok: r.ft_ok ?? null,
       rerender_fail: r.rf?.render_version === RENDER_VERSION ? `${r.rf.status ?? ''}${r.rf.code ? ':' + r.rf.code : ''}` : null,
       // 対応表に無い小見出しの名前だけ (最大 40 字・発注者承認 2026-12-09)。本文は返さない
-      fail_heading: r.rf?.render_version === RENDER_VERSION && typeof r.rf.heading === 'string' ? r.rf.heading.slice(0, 40) : null };
+      fail_heading: r.rf?.render_version === RENDER_VERSION && typeof r.rf.heading === 'string' ? r.rf.heading.slice(0, 40) : null,
+      // 作り直しを試し始めたまま終わっていない (起動ごと止まった) 行。試し始めた時刻だけ
+      rerender_tried_at: r.rt?.render_version === RENDER_VERSION && typeof r.rt.at === 'string' ? r.rt.at.slice(0, 24) : null };
   });
   return res({ render_version: RENDER_VERSION, rows });
 }

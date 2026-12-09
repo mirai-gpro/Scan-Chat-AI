@@ -60,7 +60,9 @@ function fakeDb(rows: Record<string, any>[]) {
       eq: (k: string, v: any) => { f.push((r) => r[k] === v); return q; }, not: (k: string) => { f.push((r) => r[k] != null); return q; }, like: (k: string, p: string) => { f.push((r) => like(String(r[k]), p)); return q; },
       in: (k: string, vs: any[]) => { f.push((r) => vs.includes(r[k])); return q; }, order: (_: string, o: { ascending: boolean }) => { desc = !o.ascending; return q; },
       limit: (n: number) => { lim = n; return q; }, maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
-      then: (res: any) => res({ data: run().map((r) => ({ ...r, rv: r.document?.renderVersion ?? null })), error: null }),
+      then: (res: any) => res({ data: run().map((r) => ({ ...r, rv: r.document?.renderVersion ?? null,
+        fv: r.generation?.rerenderFail?.render_version ?? null, fc: r.generation?.rerenderFail?.code ?? null, fx: r.generation?.rerenderFail?.v ?? null,
+        tv: r.generation?.rerenderTry?.render_version ?? null, ta: r.generation?.rerenderTry?.at ?? null })), error: null }),
     };
     return q;
   } };
@@ -675,6 +677,19 @@ async function main() {
       const rows3 = [...Array.from({ length: 14 }, (_, i) => mk(`bad${i}`, `t9${String(i).padStart(2, '0')}`)), mk('ok9', 't1')];
       const rr3 = await rerenderStored(fakeDb(rows3), { sourceFor: async (r: any) => (r.id.startsWith('bad') ? null : new MemorySource(files)) });
       ok(rr3.some((x) => x.id === 'ok9' && x.status === 'rerendered'), `⑲ 作り直せない行が 14 行先に並んでも、後ろの行を作り直す (${rr3.filter((x) => x.status === 'rerendered').length})`);
+      // 2026-12-09 実障害 3 回目: 先頭の 1 行で起動ごと止まり (失敗の記録も残せない)、後ろの行へ永久に届かなかった
+      const recent = new Date().toISOString();
+      const stuck = { ...mk('stuck1', 't9'), generation: { rerenderTry: { render_version: RENDER_VERSION, at: recent } } };
+      const rows4 = [stuck, mk('ok4', 't1')];
+      let markedFirst = false;
+      const rr4 = await rerenderStored(fakeDb(rows4), { limit: 1, sourceFor: async (r: any) => { if (r.id === 'ok4') markedFirst = rows4[1].generation?.rerenderTry?.render_version === RENDER_VERSION; return new MemorySource(files); } });
+      ok(rr4.map((x) => x.id + ':' + x.status).join() === 'ok4:rerendered', `⑲ 途中で止まった行は時間を置くまで飛ばし、後ろの行を先に作り直す (${rr4.map((x) => x.id + ':' + x.status).join()})`);
+      ok(markedFirst, '⑲ 重い処理の前に「試し始め」の印を残す (起動ごと止まっても次の起動が飛ばせる)');
+      ok(!rows4[1].generation?.rerenderTry, '⑲ 作り直せた行には印を残さない');
+      const rows5 = [{ ...mk('stale1', 't9'), generation: { rerenderTry: { render_version: RENDER_VERSION, at: '2000-01-01T00:00:00Z' } } }];
+      ok((await rerenderStored(fakeDb(rows5), { sourceFor: async () => new MemorySource(files) }))[0]?.status === 'rerendered', '⑲ 時間が経てば止まった行もまた試す');
+      const rows6 = [{ ...mk('oldv1', 't9'), generation: { rerenderTry: { render_version: 'render-old', at: recent } } }];
+      ok((await rerenderStored(fakeDb(rows6), { sourceFor: async () => new MemorySource(files) }))[0]?.status === 'rerendered', '⑲ 前の版の印は飛ばす理由にしない');
       const wsrc = readFileSync('src/pages/api/cron/report-v2-worker.ts', 'utf8');
       // 2026-12-09 停止 (発注者承認): worker は保存済み報告書を自動で作り直さない・作り直しは公開状態を変えない
       // 2026-12-09 再開 (発注者指示「既存の報告書も新しい紙面で作り直して」): 作り直しは改訂・見本再現より先に毎回
