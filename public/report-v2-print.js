@@ -22,9 +22,10 @@
     if (desktop) guide.querySelectorAll('[data-opens-dialog]').forEach(function (li) { li.hidden = true; });
     box.hidden = true; // ボタンを押すまで畳む (判定できない回は 4 端末とも見えたまま)
   }
-  // 改ページの調整 (紙面側のスクリプト) が終わってから印刷する。
+  // 改ページの調整 (紙面側のスクリプト) と、保存済みのチェック状態の読み込み (report-v2-checks.js) が
+  // 終わってから印刷する (PDF に最新のチェック状態を載せる)。
   function printWhenReady(n) {
-    if (window.__reportReady || n <= 0) window.print();
+    if ((window.__reportReady && window.__checksReady !== false) || n <= 0) window.print();
     else setTimeout(function () { printWhenReady(n - 1); }, 200);
   }
   if (bar) bar.addEventListener('click', function () {

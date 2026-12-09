@@ -99,6 +99,7 @@ const CLASS_B = [
   'src/pages/api/scan/jobs.ts',
   'src/pages/api/scan/export.ts',
   'src/pages/api/interview/export.ts',
+  'src/pages/api/report-v2/checks.ts',
 ];
 
 // ══════════════════════════════════════════════════════════════════════
@@ -118,7 +119,7 @@ console.log('\n① 棚卸し (writeTargetUid を使う口が全部分類され�
     .filter((f) => /writeTargetUid/.test(read(f)))
     .sort();
   const want = [...Object.keys(CLASS_A), ...CLASS_B].sort();
-  eq('`writeTargetUid` を使う API は 7 本', found.length, 7);
+  eq('`writeTargetUid` を使う API は 8 本', found.length, 8);
   eq('分類と実際の口が一致している', found, want);
 }
 
@@ -231,6 +232,7 @@ console.log('\n③ 分類 B (Demo では 403)\n');
     'src/pages/api/scan/jobs.ts': ['logShareApiEvent(', 'enqueueScanJob('],
     'src/pages/api/scan/export.ts': ['putScanExport('],
     'src/pages/api/interview/export.ts': ['recordInterviewCompletion(', 'putFiles('],
+    'src/pages/api/report-v2/checks.ts': ['getServerSupabase(', '.upsert('],
   };
   for (const f of CLASS_B) {
     const src = code(f);
