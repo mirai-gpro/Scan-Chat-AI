@@ -50,20 +50,23 @@ export function storedSourceKind(sourceKey: string): 'synthetic' | 's3' | null {
   return null;
 }
 
-export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number }): Promise<RerenderResult[]> {
+export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number; budgetMs?: number }): Promise<RerenderResult[]> {
   // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
   const { data, error } = await db.from('report_v2_versions')
     .select('id,status,rv:document->>renderVersion')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
-    .order('updated_at', { ascending: false }).limit(50);
+    .order('updated_at', { ascending: false }).limit(1000);
   if (error || !Array.isArray(data)) return [];
-  // 受領を読めない行 (source_unreadable) は版を上げないので次の起動でも先頭に残る。そこで止まると後ろの行が
-  // 永久に作り直されない (2026-12-09 実障害) ので、作り直せた件数が limit に達するまで後ろの候補へ進む (試行は limit の 4 倍まで)。
+  // 受領を読めない行・作り直せない行は版を上げないので次の起動でも先頭に残る。そこで止まると後ろの行が
+  // 永久に作り直されない (2026-12-09 実障害 2 回目: 試行を limit の 4 倍・候補を最新 50 行に絞っていたため、
+  // 作り直せない行が先頭を埋めると古い報告書へ届かなかった)。→ 候補は全行 (版だけの軽い問い合わせ)・
+  // 試行の上限は件数でなく時間 (budgetMs) で切り、作り直せた件数が limit に達するまで後ろの候補へ進む。
   const limit = opts.limit ?? 3;
-  const ids = (data as { id: string; rv: string | null }[]).filter((r) => r.rv !== RENDER_VERSION).slice(0, limit * 4).map((r) => r.id);
+  const deadline = Date.now() + (opts.budgetMs ?? 120_000);
+  const ids = (data as { id: string; rv: string | null }[]).filter((r) => r.rv !== RENDER_VERSION).map((r) => r.id);
   const out: RerenderResult[] = [];
   for (const id of ids) {
-    if (out.filter((r) => r.status === 'rerendered').length >= limit) break;
+    if (out.filter((r) => r.status === 'rerendered').length >= limit || Date.now() > deadline) break;
     const one = await db.from('report_v2_versions').select('id,diagnostic_user_id,source_key,status,selected_generation,document,generation,updated_at').eq('id', id).maybeSingle();
     if (!one.data?.document) continue;
     const row = one.data as Row;

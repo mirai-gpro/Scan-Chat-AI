@@ -671,6 +671,10 @@ async function main() {
       const rr2 = await rerenderStored(fakeDb(rows2), { sourceFor: async (r: any) => (r.id.startsWith('bad') ? null : new MemorySource(files)) });
       ok(rr2.filter((x) => x.status === 'source_unreadable').length === 3 && rr2.filter((x) => x.status === 'rerendered').map((x) => x.id).join() === 'ok1,ok2',
         `⑲ 受領を読めない行が先頭に並んでも、後ろの行の作り直しを止めない (${rr2.map((x) => x.id + ':' + x.status).join(',')})`);
+      // 2026-12-09 実障害 2 回目: 作り直せない行が 12 行以上先に並んでも、後ろの行へ届く (試行の上限を件数で切らない)
+      const rows3 = [...Array.from({ length: 14 }, (_, i) => mk(`bad${i}`, `t9${String(i).padStart(2, '0')}`)), mk('ok9', 't1')];
+      const rr3 = await rerenderStored(fakeDb(rows3), { sourceFor: async (r: any) => (r.id.startsWith('bad') ? null : new MemorySource(files)) });
+      ok(rr3.some((x) => x.id === 'ok9' && x.status === 'rerendered'), `⑲ 作り直せない行が 14 行先に並んでも、後ろの行を作り直す (${rr3.filter((x) => x.status === 'rerendered').length})`);
       const wsrc = readFileSync('src/pages/api/cron/report-v2-worker.ts', 'utf8');
       // 2026-12-09 停止 (発注者承認): worker は保存済み報告書を自動で作り直さない・作り直しは公開状態を変えない
       // 2026-12-09 再開 (発注者指示「既存の報告書も新しい紙面で作り直して」): 作り直しは改訂・見本再現より先に毎回
