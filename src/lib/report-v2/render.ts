@@ -69,7 +69,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-09f';
+export const RENDER_VERSION = 'render-2026-12-09g';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -177,6 +177,10 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const copyEl = (key: string, r: LineRef, tag: string, cls = '', text?: string) =>
     `<${tag}${cls ? ` class="${cls}"` : ''} data-elc="${attr(`${key}:${r.n}`)}">${esc(text ?? r.line.display)}</${tag}>`;
   const firstSentence = (t: string) => (t.match(/^[^\u3002]+\u3002/) ?? [t])[0];
+  // 【2026-12-09 最終仕様】Elith 配置では LLM の文を置かない。見本の枠・チェック欄・記入欄はそのまま残し、
+  // 中身は Elith 原稿の再掲 (data-elc) か、利用者が書き込む空欄にする (代わりの文は作らない)。
+  const blankFrame = (title: string) => `<div class="card"><h3>${esc(title)}</h3><div class="lines"></div></div>`;
+  const blankChecks = (n = 4) => `<div class="g2 checks">${'<div class="ck"><span class="box"></span><span class="ln"></span></div>'.repeat(n)}</div>`;
   const checkItems = (items: EvidenceText[]) => (items.some((a) => a.text) ? `<div class="g2 checks">${items.filter((a) => a.text).map((a) => `<div class="ck"><span class="box"></span>${tx(a)}</div>`).join('')}</div>` : '');
   const full = (html: string): Blk => ({ html, half: false });
   const half = (html: string, group?: string): Blk => ({ html, half: true, group });
@@ -205,7 +209,8 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     // 見本の 5 つの行動 (食事・身体活動・休養・飲酒・検査結果)。アブストラクトに無い行動は、受領原稿の該当章の
     // 最初の文を**そのまま再掲**して枠を埋める (data-elc。文は作らない)。該当章が無ければその枠は出さない。
     // 見本の「記録：」行 = 原稿の行動の記録項目 (テーマで対応。記録する対象だけを書いた項目で、助言は書き足さない)
-    const track = (th: string) => { const a = m.actions.find((x) => x.theme === th); return a && tx(a.tracking) ? `<p class="track">${esc(L.tracking)}${tx(a.tracking)}</p>` : ''; };
+    // 「記録：」の行は LLM の文だったので Elith 配置では出さない (Elith 原稿に記録項目は無い)
+    const track = (_th: string) => '';
     const covered = new Set(groups.map((g) => themeOf(g.refs.map((r) => r.line.display).join(''))));
     const extra: { th: string; key: string; ref: LineRef }[] = [];
     const firstP = (x: Sub | undefined) => x?.body.find((r) => r.line.kind === 'p' || r.line.kind === 'li');
@@ -269,7 +274,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const weekCards = wg.map((g, i) => { const r = g.body.find((x) => x.line.kind === 'p'); return `<div class="wk"><b>${esc(L.week)} ${i + 1}</b>${r ? copyEl(weekSub!.key, r, 'span', '', firstSentence(r.line.display)) : ''}</div>`; }).join('');
     epages('diet', L.dietEyebrow, L.dietTitle, [
       full(`<div class="lead elead">${lead}</div>`),
-      full(`<div class="g2">${focusCard || frame(L.dietFocus, '')}${frame(L.dietGood, ul(m.diet.good, 'good'), qSrc)}</div>`),
+      full(`<div class="g2">${focusCard || blankFrame(L.dietFocus)}${blankFrame(L.dietGood)}</div>`),
       ...(foodCards ? [full(`<h2>${esc(L.foodHead)}</h2><div class="g3">${foodCards}</div>`)] : []),
       ...(weekCards ? [full(`<h2>${esc(L.monthPlan)}</h2><div class="g2 weeks">${weekCards}</div>`)] : []),
     ], { photo: p.diet, post: note(NOTICES.diet) });
@@ -306,7 +311,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const ai = doc.aiPredictions.slice(0, 5).map((x) => F(x.tenYearFactId)).filter((f): f is Fact => !!f);
   if (ai.length) {
     pages.push(page(`${L.aiEyebrow} · ${dotDate(doc.aiPredictionDate)}`, L.aiTitle, null,
-      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.aiPrediction)}</p>`)}${m.aiPrediction ? card(L.thisTime, para(m.aiPrediction.commentary)) : ''}</div>
+      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.aiPrediction)}</p>`)}${!E && m.aiPrediction ? card(L.thisTime, para(m.aiPrediction.commentary)) : ''}</div>
       <h2>${esc(L.aiTop)}${ai.length}${esc(L.items)}</h2>
       ${charts('ai').length ? chartHtml('ai') : bars(ai.map((f) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}%`,
         sub: `${L.fiveYear} ${f.attrs?.five_year ?? '—'} ／ ${L.relRisk} ${f.attrs?.relative_risk ?? '—'}${L.times}` })))}
@@ -318,7 +323,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   const gHeld = doc.audit.reviewFlags.some((r) => r.code === 'genetic_duplicate_conflict');
   if (gn.length) {
     pages.push(page(`${L.geneticEyebrow} · ${dotDate(doc.geneticTestDate)}`, L.geneticTitle, null,
-      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.genetic)}</p>`)}${m.genetic ? card(L.thisTime, para(m.genetic.commentary)) : ''}</div>
+      `<div class="g2">${card(L.howToRead, `<p>${esc(NOTICES.genetic)}</p>`)}${!E && m.genetic ? card(L.thisTime, para(m.genetic.commentary)) : ''}</div>
       <h2>${esc(L.geneticTop)}${gn.length}${esc(L.count)}</h2>
       ${charts('genetic').length ? chartHtml('genetic') : bars(gn.map(({ x, f }) => ({ label: f.name, value: Number(f.value), display: `${fmtNum(Number(f.value))}${L.times}`,
         sub: [x.category ? `${L.category}${x.category}` : '', x.incidence ? `${L.incidence} ${x.incidence}` : ''].filter(Boolean).join(' ／ ') })))}
@@ -402,7 +407,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     }).join('');
     pages.push(page(L.trendEyebrow, L.trendTitle, null,
       `${trendCharts.length ? `<div class="charts2">${trendCharts.map((c) => chartOne(c)).join('')}</div>` : `<div class="g2">${box}</div>`}
-      <div class="g2">${keyVals}${card(L.howToCompare, ul(m.trends.commentary, 'good'))}</div>${note(NOTICES.trend)}`, undefined, L.subTrend));
+      <div class="g2">${keyVals}${E ? '' : card(L.howToCompare, ul(m.trends.commentary, 'good'))}</div>${note(NOTICES.trend)}`, undefined, L.subTrend));
   }
 
   // ── 8 食材の選び方 ──
@@ -467,8 +472,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
         groups.forEach((g, i) => blks.push(full(`<div class="w4"><span>W${i + 1}</span><div>${lineEl(x.key, g.h, 'b')}${paras(x, g.body)}</div></div>`)));
       } else blks.push(full(subCard(x)));
     }
-    const fwc = checkItems(m.diet.fourWeekChecks ?? []);
-    if (blks.length) epages('fourweek', L.fourEyebrow, L.fourTitle, [...blks, ...(fwc ? [full(`<h2>${esc(L.fourChecks)}</h2>${fwc}`)] : [])]);
+    if (blks.length) epages('fourweek', L.fourEyebrow, L.fourTitle, [...blks, full(`<h2>${esc(L.fourChecks)}</h2>${blankChecks()}`)]);
   } else pages.push(page(L.fourEyebrow, L.fourTitle, null,
     `${m.diet.fourWeek.map((w, i) => (w.text ? `<div class="w4"><span>W${i + 1}</span><div>${weekLabelled(w.text) ? '' : `<b>${esc(L.weekN)}${i + 1}${esc(L.weekS)}</b>`}<p>${tx(w)}</p></div></div>` : '')).join('')}
     ${card(L.convenience, ul(m.diet.convenience, 'good'))}
@@ -486,7 +490,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
       const names = x.body.filter((r) => r.line.kind === 'li').map((r) => (bodyOf(r.line).match(/^\*\*(.+?)\*\*/) ?? [])[1]).filter((n): n is string => !!n);
       return `<div class="strip">${copyEl(x.key, x.heading!, 'b')}<span data-elc="${attr(`${x.key}:names`)}">${esc(names.map((n) => n.replace(/\*\*/g, '')).join('\uFF0F'))}</span></div>`;
     }).join('');
-    epages('exercise', L.exEyebrow, L.exTitle, [full(`<div class="g2">${frame(L.exGood, ul(m.exercise.good, 'good'), qSrc)}${frame(L.exImprove, ul(m.exercise.improve, 'warn'), qSrc)}</div>`), ...ex1, ...(strips ? [full(`<div class="strips">${strips}</div>`)] : [])], { photo: p.exercise, post: note(NOTICES.exercise) });
+    epages('exercise', L.exEyebrow, L.exTitle, [full(`<div class="g2">${blankFrame(L.exGood)}${blankFrame(L.exImprove)}</div>`), ...ex1, ...(strips ? [full(`<div class="strips">${strips}</div>`)] : [])], { photo: p.exercise, post: note(NOTICES.exercise) });
     const blks: Blk[] = [];
     for (const x of subsOf('exercise2')) {
       const terms = x.body.filter((r) => r.line.kind === 'li');
@@ -524,8 +528,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   };
   if (E) {
     const tilesS = sleepFacts.length ? `<div class="tiles">${sleepFacts.slice(0, 3).map((l) => `<div class="tile ok"><span>${esc(l.question)}</span><b class="sm">${esc(l.answer)}</b><small>${esc(jpDate(doc.lifestyleDate))}${esc(L.questionnaire)}</small></div>`).join('')}</div>` : '';
-    const sac = checkItems(m.sleep.actions ?? []);
-    epages('sleep', L.sleepEyebrow, L.sleepTitle, [full(`<div class="g2">${frame(L.sleepKeep, ul(m.sleep.keep, 'good'), qSrc)}${frame(L.sleepImprove, ul(m.sleep.improve, 'warn'), qSrc)}</div>`), ...subsOf('sleep').flatMap(bracketBlocks), ...(sac ? [full(`<h2>${esc(L.sleepActions)}</h2>${sac}`)] : [])], { photo: p.sleep, pre: tilesS, post: note(NOTICES.lifestyleSelfReport) });
+    epages('sleep', L.sleepEyebrow, L.sleepTitle, [full(`<div class="g2">${blankFrame(L.sleepKeep)}${blankFrame(L.sleepImprove)}</div>`), ...subsOf('sleep').flatMap(bracketBlocks), full(`<h2>${esc(L.sleepActions)}</h2>${blankChecks()}`)], { photo: p.sleep, pre: tilesS, post: note(NOTICES.lifestyleSelfReport) });
   } else pages.push(page(L.sleepEyebrow, L.sleepTitle, m.sleep.lead,
     `${sleepFacts.length ? `<div class="tiles">${sleepFacts.slice(0, 3).map((l) => `<div class="tile ok"><span>${esc(l.question)}</span><b class="sm">${esc(l.answer)}</b><small>${esc(jpDate(doc.lifestyleDate))}${esc(L.questionnaire)}</small></div>`).join('')}</div>` : ''}
     <div class="g2">${card(L.sleepKeep, ul(m.sleep.keep, 'good'))}${card(L.sleepImprove, ul(m.sleep.improve, 'warn'))}</div>
@@ -539,8 +542,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   if (E) {
     const rec = alc || smk ? `<div class="g2">${alc ? card(L.alcRecord, `<ul class="dots warn">${alc}</ul>`) : ''}${smk ? card(L.smkRecord, `<ul class="dots good">${smk}</ul>`) : ''}</div>` : '';
     const blks = subsOf('alcohol').map((x) => (x.heading ? half(subCard(x), x.key) : full(paras(x, x.body))));
-    const aac = checkItems(m.alcoholSmoking.actions ?? []);
-    epages('alcohol', L.alcEyebrow, L.alcTitle, [...blks, ...(aac ? [full(`<h2>${esc(L.alcActions)}</h2>${aac}`)] : [])], { photo: p.alcohol, pre: rec });
+    epages('alcohol', L.alcEyebrow, L.alcTitle, [...blks, full(`<h2>${esc(L.alcActions)}</h2>${blankChecks()}`)], { photo: p.alcohol, pre: rec });
   } else pages.push(page(L.alcEyebrow, L.alcTitle, m.alcoholSmoking.commentary,
     `<div class="g2">${alc ? card(L.alcRecord, `<ul class="dots warn">${alc}</ul>`) : ''}${smk ? card(L.smkRecord, `<ul class="dots good">${smk}</ul>`) : ''}</div>
     ${m.alcoholSmoking.actions.some((a) => a.text) ? `<h2>${esc(L.alcActions)}</h2><div class="g2 checks">${m.alcoholSmoking.actions.filter((a) => a.text).map((a) => `<div class="ck"><span class="box"></span>${tx(a)}</div>`).join('')}</div>` : ''}`, p.alcohol, L.subAlc));
@@ -561,8 +563,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
       ...(med.length ? [{ ...full(`<h2>${esc(L.hmLabActions)}</h2>`), keepNext: true }, ...med.map((x) => full(`<div class="rows"><div class="row">${x.heading ? lineEl(x.key, x.heading, 'b', 'teal') : '<b class="teal"></b>'}<span>${paras(x, x.body)}</span></div></div>`))] : []),
       ...others.map((x) => full(subCard(x))),
     ];
-    const bring = checkItems(m.healthManagement.bring ?? []);
-    if (bring) blksH.push(full(`<h2>${esc(L.hmBring)}</h2>${bring}`));
+    blksH.push(full(`<h2>${esc(L.hmBring)}</h2>${blankChecks()}`));
     if (blksH.length) epages('health', L.hmEyebrow, L.hmTitle, blksH, { photo: p.checkup, post: note(NOTICES.healthManagement) });
   } else pages.push(page(L.hmEyebrow, L.hmTitle, null,
     `<div class="g2">${card(L.hmRecords, ul(m.healthManagement.records, 'good'))}${card(L.hmNutrition, ul(m.healthManagement.nutrition, 'good'))}</div>
@@ -570,20 +571,51 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     ${m.healthManagement.bring.some((x) => x.text) ? `<h2>${esc(L.hmBring)}</h2><div class="g2 checks">${m.healthManagement.bring.filter((x) => x.text).map((x) => `<div class="ck"><span class="box"></span>${tx(x)}</div>`).join('')}</div>` : ''}
     ${note(NOTICES.healthManagement)}`, p.checkup, L.subHm));
 
-  // ── 17-19 チェックシート (空欄固定・項目は LLM) ──
-  ([[L.sheetDiet, m.checkSheets.diet], [L.sheetExercise, m.checkSheets.exercise], [L.sheetLife, m.checkSheets.lifestyle]] as const)
-    .forEach(([title, items]) => {
-      if (!items.some((i) => i.text)) return;
+  // ── 17-19 チェックシート ・ 20 振り返り ──
+  if (E) {
+    // 行は Elith 原稿の見出しの再掲 (data-elc・文は作らない): 食事 = 「食材の選び方」の【…】 / 運動 = 種目名 (**名前**) /
+    // 生活管理 = 睡眠・ライフスタイルの小見出し (先頭の番号だけ外して再掲)。曜日・チェック欄・メモ欄は見本の固定要素。
+    const numless = (t: string) => t.replace(/^\s*[0-9\uFF10-\uFF19]+\s*[.\uFF0E)\uFF09]\s*/, '');
+    const dietRows = subsOf('food').flatMap((x) => groupsByBracket(x.body).groups.map((g) => copyEl(x.key, g.h, 'span')));
+    const exRows = subsOf('exercise2').flatMap((x) => x.body.filter((r) => r.line.kind === 'li').map((r) => {
+      const n = (bodyOf(r.line).match(/^\*\*(.+?)\*\*/) ?? [])[1];
+      return n ? copyEl(x.key, r, 'span', '', n.replace(/\*\*/g, '')) : '';
+    }).filter(Boolean));
+    const lifeRows = E.subs.filter((x) => (x.key === 'sleep' || x.key === 'lifestyle') && x.heading)
+      .map((x) => copyEl(x.key, x.heading!, 'span', '', numless(x.heading!.line.display)));
+    const sheet = (rows: string[]) => `<table class="check"><thead><tr><th>${esc(L.actionItem)}</th>${WEEKDAYS.map((d) => `<th>${d}</th>`).join('')}</tr></thead>
+<tbody>${(rows.length ? rows : Array.from({ length: 6 }, () => '')).map((c) => `<tr><td>${c}</td>${WEEKDAYS.map(() => '<td><span class="box"></span></td>').join('')}</tr>`).join('')}</tbody></table>`;
+    ([[L.sheetDiet, dietRows], [L.sheetExercise, exRows], [L.sheetLife, lifeRows]] as const).forEach(([title, rows]) => {
       pages.push(page(L.sheetEyebrow, title, null,
-        `${checkTable([...items])}<div class="card memo"><h3>${esc(L.memo)}</h3><div class="lines"></div></div>${note(NOTICES.checksheet)}`, undefined, L.subSheet));
+        `${sheet([...rows])}<div class="card memo"><h3>${esc(L.memo)}</h3><div class="lines"></div></div>${note(NOTICES.checksheet)}`, undefined, L.subSheet));
     });
-
-  // ── 20 振り返り ──
-  pages.push(page(L.reviewEyebrow, L.reviewTitle, null,
-    `<div class="g2">${card(L.reflection, ul(m.review.reflection, 'good'))}${card(L.nextChecks, ul(m.review.nextChecks, 'good'))}</div>
+    // 振り返り: 記入欄は空欄のまま。日付の注意は、紙面に載せた各データの出どころと日付だけ (プログラムの事実の列挙・文は作らない)
+    const latestOf = (k: string) => doc.facts.filter((f) => sourceKind(f) === k && f.testDate).map((f) => f.testDate!).sort().pop() ?? null;
+    const dated: [string, string | null][] = [['HealthCheckupData', pd.checkupDate], ['BloodTestData', latestOf('BloodTestData')], ['Other', doc.aiPredictionDate],
+      ['GeneticTestResultData', doc.geneticTestDate], ['LifestyleQuestionnaireData', doc.lifestyleDate]];
+    const dateList = dated.filter(([, d]) => !!d).map(([k, d]) => `<li>${esc(srcName(k))}\uFF1A${esc(jpDate(d))}</li>`).join('');
+    pages.push(page(L.reviewEyebrow, L.reviewTitle, null,
+      `<div class="g2">${blankFrame(L.reflection)}${blankFrame(L.nextChecks)}</div>
     <div class="g2"><div class="card"><h3>${esc(L.kept)}</h3><div class="lines"></div></div><div class="card"><h3>${esc(L.nextMonth)}</h3><div class="lines"></div></div></div>
-    ${m.review.dateNotes.some((x) => x.text) ? `<h2>${esc(L.dateNotes)}</h2><ol class="nlist">${m.review.dateNotes.filter((x) => x.text).map((n) => `<li>${tx(n)}</li>`).join('')}</ol>` : ''}
+    ${dateList ? `<h2>${esc(L.dateNotes)}</h2><ol class="nlist">${dateList}</ol>` : ''}
     ${doc.draft ? note(NOTICES.usage, 'warm') : ''}${note(NOTICES.disclaimer)}`, undefined, L.subReview));
+  } else {
+    // ── 17-19 チェックシート (空欄固定・項目は LLM) ──
+    ([[L.sheetDiet, m.checkSheets.diet], [L.sheetExercise, m.checkSheets.exercise], [L.sheetLife, m.checkSheets.lifestyle]] as const)
+      .forEach(([title, items]) => {
+        if (!items.some((i) => i.text)) return;
+        pages.push(page(L.sheetEyebrow, title, null,
+          `${checkTable([...items])}<div class="card memo"><h3>${esc(L.memo)}</h3><div class="lines"></div></div>${note(NOTICES.checksheet)}`, undefined, L.subSheet));
+      });
+
+    // ── 20 振り返り ──
+    pages.push(page(L.reviewEyebrow, L.reviewTitle, null,
+      `<div class="g2">${card(L.reflection, ul(m.review.reflection, 'good'))}${card(L.nextChecks, ul(m.review.nextChecks, 'good'))}</div>
+      <div class="g2"><div class="card"><h3>${esc(L.kept)}</h3><div class="lines"></div></div><div class="card"><h3>${esc(L.nextMonth)}</h3><div class="lines"></div></div></div>
+      ${m.review.dateNotes.some((x) => x.text) ? `<h2>${esc(L.dateNotes)}</h2><ol class="nlist">${m.review.dateNotes.filter((x) => x.text).map((n) => `<li>${tx(n)}</li>`).join('')}</ol>` : ''}
+      ${doc.draft ? note(NOTICES.usage, 'warm') : ''}${note(NOTICES.disclaimer)}`, undefined, L.subReview));
+
+  }
 
   // ── 21 AI解析の全文 = Elith 受領原稿 (2026-12-09 P0・1 文字も削らず変えず・受領の順・ページ数は文章量に合わせて増える) ──
   const elith = doc.elithText ?? [];
@@ -757,7 +789,7 @@ span.track { height: 5mm; background: #e4ecea; border-radius: 6px; overflow: hid
 table.check { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
 table.check th { background: #12303d; color: #fff; padding: 2.5mm; font-size: 8.5pt; } table.check td { border-bottom: 1px solid #ece9e2; padding: 2.5mm; text-align: center; } table.check td:first-child { text-align: left; }
 thead { display: table-header-group; } tr { break-inside: avoid; }
-.memo p { margin: 2mm 0; } .lines { height: 14mm; background: repeating-linear-gradient(transparent 0 6.5mm,#c9c5bc 6.5mm 6.8mm); }
+.ck .ln { flex: 1; border-bottom: 1px solid #c9c5bc; min-height: 5.5mm; } .memo p { margin: 2mm 0; } .lines { height: 14mm; background: repeating-linear-gradient(transparent 0 6.5mm,#c9c5bc 6.5mm 6.8mm); }
 .nlist { background: #fff; padding: 2mm 4mm 2mm 9mm; border-radius: 6px; } .nlist li { padding: 1.5mm 0; border-bottom: 1px solid #ece9e2; }
 .sub-l .elh { color: #9a9890; font-size: 7.5pt; } .sub-l .elh-sep { color: #c9c5bc; } .act.nophoto .act-b { padding-left: 14mm; } .act.nophoto .num { left: 4mm; }
 .acts.abs .act-b p.abs { font-size: 8.3pt; line-height: 1.6; margin: 0; }

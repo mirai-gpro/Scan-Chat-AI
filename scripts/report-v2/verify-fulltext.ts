@@ -162,12 +162,21 @@ async function main() {
       const other = cards.find((x) => x.includes('\u305d\u306e\u4ed6'));
       ok(!!other && /class="fv"/.test(other) && !/class="badge"/.test(other), '② 見本 p6: 値はあるが基準範囲内の系統 (その他) には確認バッジを付けない');
       // 2026-12-09 残課題の一括解消: 見本の要素 (記録・すでに良い習慣・運動 2 枠・睡眠 2 枠・次の行動の原文) を戻した
-      ok((cov.match(/class="track"/g) ?? []).length >= 1, '② 見本 p1: 行動カードに「記録：」の行が出る (原稿の tracking)');
+      // 2026-12-09 最終仕様: Elith 原稿のある紙面に LLM の個別文を載せない (記録行は原稿に無いので出さない・枠は空欄で残す)
+      ok(!/class="track"/.test(cov), '② 最終仕様: 表紙の行動カードに LLM の「記録：」を載せない');
+      const sheets = [...r.html.matchAll(/<table class="check">([\s\S]*?)<\/table>/g)].map((x) => x[1]);
+      ok(sheets.length >= 3 && sheets.every((t) => [...t.matchAll(/<tr><td>([\s\S]*?)<\/td>/g)].every((c) => c[1] === '' || /^<span data-elc="[^"]+"[^>]*>[^<]+<\/span>$/.test(c[1]))), '② 見本 p17-19: チェックシート 3 枚・行は Elith の再掲 (data-elc) か空欄');
       for (const [slot, t] of [['diet', 'すでに良い習慣'], ['exercise', '既にできていること'], ['exercise', '改善したいこと'], ['sleep', '継続したい習慣'], ['sleep', '確認・改善したい習慣']] as const)
         ok(seg(slot).includes(`<h3>${t}</h3>`), `② 見本: ${slot} ページに「${t}」の枠が残る`);
       const nb = f.match(/<p class="next">[\s\S]*?<\/p>/g) ?? [];
       ok(nb.length > 0 && nb.every((x) => /data-elc="medical_visit:/.test(x)), '② 見本 p6: 次の行動は受領「医療受診の目安」の原文 (data-elc) で、文を作らない');
       ok(/\[\]\.every\.call\(nf\.children,isNote\)\)nf\.insertBefore\(f\.lastElementChild/.test(r.html), '② 注記だけのページを作らない (送り先が注記だけなら直前の段を一緒に送る)');
+      const unesc = (x: string) => x.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+      const badCopies = [...r.html.matchAll(/data-elc="([^":]+):(\d+)"[^>]*>([^<]*)</g)].filter(([, k, n, t]) => {
+        const sec = src.sections.find((x) => x.key === k); const ln = sec ? elithLines(sec.text)[Number(n)] : undefined;
+        return !ln || !t || !ln.display.includes(unesc(t));
+      });
+      ok(badCopies.length === 0, `② 再掲 (data-elc) の文字はすべて参照先の Elith 行の部分文字列 (不一致 ${badCopies.length} 件)`);
       const copies = (r.html.match(/data-elc="/g) ?? []).length;
       ok(copies > 0 && c.ok && c.sections.every((x) => x.duplicated.length === 0), `② 見本の要約欄の写し (data-elc ${copies} 件) は重複として数えない`);
     }
@@ -215,7 +224,7 @@ async function main() {
     ok(u4.generation.status === 'generation_failed' && u4.generation.error === 'elith_source_missing' && !u4.html && llmCalls === 0,
       '③ Elith 受領原稿が無ければ LLM の紙面へ切り替えず生成失敗で止める');
     const u5 = await run(withReport(VARIANTS.base));
-    ok(!!u5.html && llmCalls > 0, '③ (対照) 正常な受領では同じ数え方で LLM 呼び出しが数えられる');
+    ok(!!u5.html && u5.generation.status === 'complete_pending_approval' && llmCalls === 0, '③ 最終仕様: 正常な受領でも LLM の原稿生成を呼ばない (Elith 原稿を配置するだけ)');
 
     // ⑤ 問診: アプリの実際の書き出し (buildElithInterviewJson・本物の設問定義) をそのまま通し、
     //    睡眠時間・睡眠の質・ストレスが睡眠ページのタイルに出る (在る回答を「回答データがありません」にしない)
