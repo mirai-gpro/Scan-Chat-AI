@@ -72,7 +72,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-10a';
+export const RENDER_VERSION = 'render-2026-12-10b';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -283,7 +283,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   <h1 class="ttl">${esc(L.reportTitle)}</h1><p class="sub">${esc(L.poweredBy)}</p>
   <div class="who"><p class="name">${esc(nameDisp)}${esc(L.honorific)}</p><p class="sub2">${esc(L.subtitle)}</p></div>
   ${coverAge != null ? `<div class="band"><span class="band-l">${esc(L.wellnessAge)}</span><b>${esc(fmtNum(coverAge))}<small>${esc(L.years)}</small></b>
-    <div class="band-r">${pd.age != null ? `${esc(L.realAge)} ${esc(pd.age)}${esc(L.years)}（${esc(jpDate(pd.wellnessAgeTestDate))}${esc(L.atTest)}）<br>` : ''}${esc(L.testDate)}${esc(jpDate(pd.wellnessAgeTestDate))}</div></div>` : ''}
+    <div class="band-r">${pd.age != null ? `${esc(L.realAge)} ${esc(pd.age)}${esc(L.years)}（${esc(jpDate(pd.wellnessAgeTestDate))}${esc(L.atTest)}）<br>` : ''}${esc(L.testDate)}${esc(jpDate(pd.wellnessAgeTestDate))}${pd.age != null ? `<br><span class="band-note">※${esc(NOTICES.realAge)}</span>` : ''}</div></div>` : ''}
   ${nActs ? `<p class="eyebrow">${esc(L.actionsEyebrow)}</p><h2 class="big">${esc(L.actionsHead)} <em>${nActs}</em> ${esc(L.actionsTail)}</h2>
   ${E ? `<p class="acts-intro">${esc(APPROVED.coverIntro)}${sectionNames(E, 'cover') ? `<span class="elh-sep"> \uFF5C </span>${sectionNames(E, 'cover')}` : ''}</p>` : tx(m.actionsIntro) ? `<p class="acts-intro">${tx(m.actionsIntro)}</p>` : ''}
   <div class="acts${E ? ' abs' : ''}">${E ? absCards.join('') : actionCards}</div>` : ''}
@@ -811,7 +811,7 @@ mark.em.em-g { background: #f7edd3; box-shadow: inset 2px 0 0 #c49a4a, .22em 0 0
 .who { margin-top: 3mm; padding-bottom: 3.5mm; border-bottom: 1px solid #ddd8ce; }
 .name { font-weight: 700; font-size: 10.5pt; margin: 0; line-height: 1.4; } .sub2 { color: #7d8585; font-size: 7.5pt; margin: .5mm 0 0; }
 .band { display: flex; align-items: center; gap: 4mm; background: linear-gradient(100deg,#12303d,#2a7c80); color: #fff; border-radius: 12px; padding: 3.6mm 7mm; margin-top: 5mm; }
-.band-l { font-size: 9pt; } .band b { font-size: 25pt; line-height: 1.15; font-family: ${SERIF}; } .band b small { font-size: 12pt; margin-left: .5mm; } .band-r { margin-left: auto; text-align: right; font-size: 7.5pt; line-height: 1.6; }
+.band-l { font-size: 9pt; } .band b { font-size: 25pt; line-height: 1.15; font-family: ${SERIF}; } .band b small { font-size: 12pt; margin-left: .5mm; } .band-r { margin-left: auto; text-align: right; font-size: 7.5pt; line-height: 1.6; } .band-note { font-size: 7pt; opacity: .9; }
 .cover .eyebrow { margin-top: 5mm; }
 .big { font-size: 22pt; line-height: 1.35; margin: .5mm 0 .8mm; } .big em { font-style: normal; color: #a8835a; font-size: 28pt; }
 .acts-intro { font-size: 8.5pt; color: #33434a; line-height: 1.55; margin: 0 0 3.5mm; }
