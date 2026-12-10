@@ -192,7 +192,13 @@ async function main() {
         ok(!/match:|RegExp|\.test\(/.test(readFileSync('src/lib/report-v2/info-slots.ts', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '② 最終仕上げ: 情報表示欄の対応は語の一致で文を拾わない (見出しの表と LLM の文番号だけ)');
         const ss = seg('summary');
         ok(ss.includes('<h3>\u3067\u304d\u3066\u3044\u308b\u3053\u3068 \u2014 \u7d99\u7d9a</h3>') && ss.includes('<h3>\u6539\u5584\u30fb\u78ba\u8a8d\u304c\u5fc5\u8981</h3>') && /data-slotcard="summaryPriority"><b>\u4eca\u6708\u306e\u512a\u5148\u884c\u52d5\uff1a<\/b>/.test(ss), '② 見本 p3: 「できていること — 継続」「改善・確認が必要」「今月の優先行動」の枠');
-        ok(/data-slotcard="summaryKeep">[\s\S]*?data-elk="summary"/.test(ss), '② 見本 p3: 枠の中身は総評の原文 (主たる掲載)');
+        // 2026-12-10 発注者指摘: 小見出しを丸ごと入れると枠の名前と中身が合わない → 2 枠は総評の文を LLM が選んで再掲
+        const keepPk = pickInfoSlot(P, 'summaryKeep', sel), chkPk = pickInfoSlot(P, 'summaryCheck', sel);
+        ok(keepPk.status === 'filled' && chkPk.status === 'filled' && [...keepPk.items, ...chkPk.items].every((it) => it.key === 'summary' && it.text !== undefined), '② 結果のポイント: 2 枠は総評の文だけを文単位で再掲 (別の章の番号は照合で捨てる)');
+        ok(!/data-slotcard="summary(?:Keep|Check)"/.test(ss) && !/class="g2 swap"/.test(ss), '② 結果のポイント: 2 枠に小見出しを丸ごと入れない・左右を入れ替えない');
+        const sumHeads = P.subs.filter((x) => x.key === 'summary' && x.heading).map((x) => `data-elk="summary" data-ell="${x.heading!.n}"`);
+        const pos = sumHeads.map((h) => ss.indexOf(h));
+        ok(pos.every((x) => x >= 0) && pos.every((x, i) => i === 0 || x > pos[i - 1]), '② 結果のポイント: 総評の小見出しは全部、原稿の順で主たる掲載');
         const fd = seg('food');
         const fh = pickInfoSlot(P, 'foodHave', sel).status === 'filled', ft = pickInfoSlot(P, 'foodTry', sel).status === 'filled';
         ok(fd.includes('<h3>\u554f\u8a3a\u3067\u3067\u304d\u3066\u3044\u308b\u3053\u3068</h3>') === fh && fd.includes('<h3>\u6539\u5584\u5019\u88dc</h3>') === ft, '② 見本 p8: 「問診でできていること」「改善候補」は中身があるときだけ枠を出す');

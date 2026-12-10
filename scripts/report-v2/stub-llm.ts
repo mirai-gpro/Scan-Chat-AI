@@ -234,7 +234,9 @@ export function stubSelection(input: SelIn) {
   const themes = ['diet', 'exercise', 'sleep', 'alcohol', 'checkup'];
   return {
     slots: { dietGood: pick('diet', 0), foodHave: [], foodTry: pick('diet', 1), exGood: pick('exercise', 0), exImprove: pick('exercise', 1),
-      sleepKeep: pick('sleep', 0), sleepImprove: [...pick('abstract', 2), 'zz:999:0'] },
+      sleepKeep: pick('sleep', 0), sleepImprove: [...pick('abstract', 2), 'zz:999:0'],
+      // 総評だけから選べる欄。別の章の文 (食事) を 1 つ混ぜる = 照合で捨てられることの確認
+      summaryKeep: [...pick('summary', 0), ...pick('diet', 2)], summaryCheck: pick('summary', 1) },
     emphasis: [...heads.values()],
     coverThemes: input.cover_groups.map((g, i) => ({ group: g.group, theme: themes[i] ?? null })),
     nextActions: input.finding_cards.map((c) => ({ card: c.card, sentence: mv })),
