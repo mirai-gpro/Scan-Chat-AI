@@ -650,8 +650,8 @@ wellfort-site: `astro build` 成功・verify 10 本。
 > `publish_status` 列が無い間、取り込みは列を書けないので新しい行の
 > `publish_status` は存在しない。`isApprovedRow()` は「列なし = 承認済相当」と
 > 判定するので、**管理者が一度も確認していない報告書がそのまま出る**。
-> 取り込みは毎日 9:00 JST の cron (`/api/cron/elith-intake`) で自動で走るため、
-> **適用を翌日へ持ち越さない**。
+> 取り込みは 2 分ごとの cron (`/api/cron/elith-intake`・`*/2 * * * *`。旧: 毎日 9:00 JST) で自動で走るため、
+> **migration はアプリより先に当て、間を空けない**。
 
 `approved_report_hash` だけが無い状態 (① の 1 本目だけ適用) では、
 未承認/承認済のゲートは効くが**指紋の照合が効かない** (指紋なし扱い)。

@@ -194,8 +194,9 @@ console.log('\n⑤ dry-run と入口\n');
   ok('随時の入口は ADMIN_API_KEY', /isAdminAuthorized\(request\)/.test(admin));
   const vercel = JSON.parse(read('vercel.json'));
   const job = (vercel.crons ?? []).find((c) => c.path === '/api/cron/elith-intake');
-  ok('9:00 JST = 0:00 UTC で登録されている', job?.schedule === '0 0 * * *', job?.schedule,
-    'Vercel Cron は UTC');
+  // 2026-12-10: PR #362 (受領と同時に報告書 V2 を作る) で毎日 9:00 JST → 2 分ごとへ変更済み。検査をそれに合わせた
+  ok('2 分ごとで登録されている (受領した報告書をすぐ V2 にする)', job?.schedule === '*/2 * * * *', job?.schedule,
+    'Vercel Cron は UTC。旧: 毎日 9:00 JST = 0 0 * * *');
   ok('スキャンの cron を壊していない',
     (vercel.crons ?? []).some((c) => c.path === '/api/cron/scan-worker' && c.schedule === '* * * * *'));
 }
