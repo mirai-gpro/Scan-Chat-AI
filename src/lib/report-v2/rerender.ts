@@ -9,6 +9,8 @@
 import { parseReferences } from './evidence';
 import { extractElithSource, fullTextGate, type ElithSource } from './elith-fulltext';
 import { renderReportV2, RENDER_VERSION } from './render';
+import { usableSelection, type ElithSelection } from './elith-select';
+import type { ElithTextSection } from './elith-fulltext';
 import type { ReportSource } from './source';
 import type { ReportV2Document, Reference } from './types';
 
@@ -57,7 +59,7 @@ function withoutTry(g: Record<string, unknown> | null): Record<string, unknown> 
 /** 作り直しの途中で止まった行を次に試すまでの間 */
 export const RETRY_AFTER_MS = 30 * 60 * 1000;
 
-export interface RerenderResult { id: string; sourceKey: string; status: 'rerendered' | 'failed' | 'lost' | 'source_unreadable'; references?: number; fullText?: Record<string, unknown>; refsFrom?: 'source' | 'kept'; error?: string }
+export interface RerenderResult { id: string; sourceKey: string; status: 'rerendered' | 'failed' | 'lost' | 'source_unreadable' | 'select_pending'; references?: number; fullText?: Record<string, unknown>; refsFrom?: 'source' | 'kept'; error?: string }
 
 /**
  * 保存済みの行の受領をどこから読むか。改訂版 (`revised:<版>:<元の source_key>`) は元の source_key で判断する
@@ -71,7 +73,11 @@ export function storedSourceKind(sourceKey: string): 'synthetic' | 's3' | null {
   return null;
 }
 
-export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number; budgetMs?: number }): Promise<RerenderResult[]> {
+export async function rerenderStored(db: Db, opts: {
+  sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number; budgetMs?: number;
+  /** Elith 原文から LLM に文番号を選ばせる (2026-12-10)。原稿に合う選択が無い行だけ呼ぶ。無ければ選択なしで組む (検証用) */
+  select?: (sections: ElithTextSection[]) => Promise<ElithSelection>;
+}): Promise<RerenderResult[]> {
   // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
   const { data, error } = await db.from('report_v2_versions')
     .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version,fc:generation->rerenderFail->>code,fx:generation->rerenderFail->>v,tv:generation->rerenderTry->>render_version,ta:generation->rerenderTry->>at')
@@ -126,6 +132,15 @@ export async function rerenderStored(db: Db, opts: { sourceFor: (row: Row) => Pr
         continue;
       }
       if (es) { doc.elithText = es.sections; doc.elithUndisplayedKeys = es.otherKeys; doc.elithHealthAge = es.healthAge; }
+      // 選ぶ欄・強調・表紙のテーマ・次の行動の選択 (2026-12-10)。LLM が落ちた回は版を上げず、試し始めの印を残して
+      // RETRY_AFTER_MS 後にやり直す (失敗として記録しない = Gemini の一時的な不調で永久に選択なしにしない)
+      if (opts.select && !doc.legacyLlmLayout && doc.elithText?.length && !usableSelection(doc.elithSelection, doc.elithText)) {
+        try { doc.elithSelection = await opts.select(doc.elithText); }
+        catch (e) {
+          out.push({ id: row.id, sourceKey: row.source_key, status: 'select_pending', error: String(e instanceof Error ? e.message : e).slice(0, 120) });
+          continue;
+        }
+      }
       doc.renderVersion = RENDER_VERSION;
       const html = renderReportV2(doc, { wellfortLogo: '/wellfort_logo.png', welltectLogo: '/welltect_logo.png' });
       const gate = fullTextGate(doc, html);

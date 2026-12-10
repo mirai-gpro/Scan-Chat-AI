@@ -158,6 +158,7 @@ export function stubTransport(mode: StubMode = 'ok'): LlmTransport & { calls: st
       if (mode === 'no_response') throw new Error('timeout (stub)');
       if (mode === 'unparsable') return 'not json';
       if (u.task.startsWith('visual_')) return JSON.stringify(stubVisualPlan(u.input as unknown as VisIn));
+      if (u.task === 'select_elith') return JSON.stringify(stubSelection(u as unknown as SelIn));
       if (u.task === 'audit') {
         audits++;
         if (mode === 'audit_unavailable') throw new Error('503 (stub)');
@@ -215,5 +216,27 @@ export function stubImageClient() {
       const bytes = await sharp({ create: { width: w, height: h, channels: 3, background: colors[n++ % colors.length] } }).jpeg().toBuffer();
       return { bytes: new Uint8Array(bytes), mime: 'image/jpeg', model: 'stub-image', api: 'interactions' as const };
     },
+  };
+}
+
+type SelIn = { sentences: { id: string; chapter: string; heading: string; text: string }[]; cover_groups: { group: string }[]; finding_cards: { card: string }[] };
+
+/**
+ * Elith 原文の文番号選択のスタブ (2026-12-10)。決定論で、経路と組版の確認だけに使う (選び方の質は検証しない)。
+ * わざと原稿に無い番号を 1 つ混ぜる (照合で捨てられることの確認)。
+ */
+export function stubSelection(input: SelIn) {
+  const of = (ch: string) => input.sentences.filter((x) => x.chapter === ch);
+  const pick = (ch: string, i: number) => (of(ch)[i] ? [of(ch)[i].id] : []);
+  const heads = new Map<string, string>();
+  for (const x of input.sentences) if (!heads.has(`${x.chapter}|${x.heading}`)) heads.set(`${x.chapter}|${x.heading}`, x.id);
+  const mv = of('medical_visit')[0]?.id ?? null;
+  const themes = ['diet', 'exercise', 'sleep', 'alcohol', 'checkup'];
+  return {
+    slots: { dietGood: pick('diet', 0), foodHave: [], foodTry: pick('diet', 1), exGood: pick('exercise', 0), exImprove: pick('exercise', 1),
+      sleepKeep: pick('sleep', 0), sleepImprove: [...pick('abstract', 2), 'zz:999:0'] },
+    emphasis: [...heads.values()],
+    coverThemes: input.cover_groups.map((g, i) => ({ group: g.group, theme: themes[i] ?? null })),
+    nextActions: input.finding_cards.map((c) => ({ card: c.card, sentence: mv })),
   };
 }

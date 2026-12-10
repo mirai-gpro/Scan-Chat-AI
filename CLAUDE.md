@@ -1715,7 +1715,20 @@ Vercel の 4.5 MB は **関数を通るデータにだけ**かかる。**ファ�
   を出さない (別の原稿で注意点の文が「良い習慣」に出た)。**位置・語の一致で文の意味を決める処理は、LLM が Elith 原文の文番号を
   選ぶだけの方式へ移す** (発注者承認: Elith 配置の紙面でも「選ぶだけ」の LLM 呼び出しは可・実患者の Elith 原稿の Gemini 送信も可。
   書き換え・要約はしない・該当なしは出さない・取り込み時に 1 回だけ判定して保存)。対象 = info-slots.ts / emphasis.ts /
-  表紙 5 つの行動のテーマ判定 / 気になる数値の「次の行動」。**未実装**。
+  表紙 5 つの行動のテーマ判定 / 気になる数値の「次の行動」。**→ 2026-12-10 実装済み (下)**。
+- **【2026-12-10 実装・位置と語の一致をやめ LLM の「選ぶだけ」へ】** `src/lib/report-v2/elith-select.ts`。
+  Elith 原稿の本文の各文に番号 (`<章キー>:<行番号>:<文番号>`) を振って Gemini (`task='select_elith'`・responseSchema 強制) に渡し、
+  **番号だけ**を返させる: 選ぶ欄 7 つ (dietGood/foodHave/foodTry/exGood/exImprove/sleepKeep/sleepImprove・各 0〜3 件) /
+  強調する文 (全体 40・1 小見出し 2 件まで。ゴールドは小見出し「最優先の所見とその理由」の文だけ) /
+  表紙の各塊のテーマ (diet/exercise/sleep/alcohol/checkup/null) / 気になる数値の各カードの次の行動 (医療受診の目安の 1 文か null)。
+  - **返った番号はプログラムが全部照合**して外れは捨てて数える (`dropped`)。**文は 1 文字も書かせない・直さない** (原文の文をそのまま再掲)。
+  - 判定は受領ごとに 1 回だけ。`document.elithSelection` に保存し、**原稿の指紋 (`textHash`) が一致するときだけ使う**。
+  - **選択が無い回は fail-closed**: 選ぶ欄・強調・表紙のテーマ写真と見出し・飲酒/検査結果の再掲枠・次の行動を出さない (全文掲載は変わらない)。
+  - 位置表 `EMPHASIS_RULES` と info-slots の位置参照は廃止。見出しで決まる欄 (summaryKeep/Check/Priority・hmRecords/Nutrition) は表のまま。
+  - 呼び出し口は 2 つ: 新規生成 (`pipeline.ts`・失敗は `elith_selection_failed` を記録して紙面は作る) と
+    保存済みの作り直し (`rerender.ts` の `select`・worker が Gemini を渡す。**落ちた行は版を上げず 30 分後にやり直す**=失敗として固定しない)。
+  - 運動の「既にできていること／改善したいこと」は、段落を移す主配置から**原文の文の再掲**に変わった (段落は本文の流れに残る)。
+  - 検証 `verify:report-v2-fulltext` 171・`verify:report-v2` 282 (スタブの選択・照合・指紋違い・選択なし・作り直しの再試行)。退行注入 6 種。
 - **【2026-12-09 チェック欄を画面で押せるようにし状態をサーバに残す・発注者指示】** 紙面 (保存済み HTML) には手を入れず、
   `/report-v2` の配信時に `src/lib/report-v2/checks-inject.ts` (`withChecks`) が見た目と `/report-v2-checks.js` を差し込む
   (**紙面の改ページ調整 FIT より前**に置く = 欄が続きのページへ移る前に見出しを読む)。欄のキー = ページの題 + 直近の小見出し +

@@ -10,6 +10,7 @@
  */
 import { fullTextGate } from './elith-fulltext';
 import { planElithLayout } from './elith-layout';
+import { selectElith } from './elith-select';
 import { inputCoverage, PROMPT_VERSION } from './llm';
 import { emptyManuscript } from './manuscript';
 import { buildInventory } from './inventory';
@@ -79,6 +80,17 @@ export async function runReportV2(source: ReportSource, opt: RunOptions): Promis
   }
   const document = assembleDocument(bundle, manuscript, trace, { displayName: opt.displayName });
   if (opt.legacyLlmLayout) document.legacyLlmLayout = true;
+  // 【2026-12-10 発注者承認】欄・強調・表紙のテーマ・次の行動は、LLM が Elith 原文の文番号を選ぶだけ (文は書かない)。
+  // 失敗しても紙面は作る (選ばれなかった欄は出さない)。実患者の原稿の送信は承認済み (allowRealPatientData)。
+  if (!opt.legacyLlmLayout && bundle.elithSource?.sections.length && opt.llm && (bundle.synthetic || opt.allowRealPatientData)) {
+    s = Date.now();
+    try {
+      document.elithSelection = await selectElith(planElithLayout(bundle.elithSource.sections), bundle.elithSource.sections, opt.llm, opt.now);
+    } catch (e) {
+      trace.unresolved.push({ path: 'elithSelection', code: 'elith_selection_failed', source: 'program', message: String(e instanceof Error ? e.message : e).slice(0, 200) });
+    }
+    t.select_ms = Date.now() - s;
+  }
   // 写真・グラフの設計は LLM を使う (顧客向け文章ではない)。実患者データは承認が無ければ送らない。
   if (opt.visuals && opt.llm && (bundle.synthetic || opt.allowRealPatientData)) {
     s = Date.now();

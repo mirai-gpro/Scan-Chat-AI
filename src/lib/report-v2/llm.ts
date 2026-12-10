@@ -192,7 +192,7 @@ export async function geminiTransport(apiKey: string, model: string, onCall?: (r
         // use JSON MIME without a provider-enforced schema, then run our strict
         // SHAPE + evidence + numeric validation on the generated manuscript.
         // 監査と章だけの改訂 (形が小さい) は Gemini 側で JSON の形を強制する (壊れた JSON を返させない)。
-        const isAudit = task === 'audit' || task === 'revise_chapters';
+        const isAudit = task === 'audit' || task === 'revise_chapters' || task === 'select_elith';
         const payload = JSON.parse(user) as Record<string, unknown>;
         const effectiveUser = isAudit ? user : JSON.stringify({
           ...payload,

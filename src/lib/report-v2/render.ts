@@ -28,6 +28,7 @@ import type { ChartSlot, ChartSpec } from './visuals';
 import { orderedTrendSeries, programTrendChart } from './visuals';
 import { prioritizeBrief } from './brief';
 import { applyEmphasis, resolveEmphasis } from './emphasis';
+import { coverGroups, sentenceById, usableSelection } from './elith-select';
 
 export interface RenderAssets {
   /** 日本語書体の配信元 (既定 '' = 同じオリジンの /fonts/report-v2/)。PDF 化の道具は同じパスを手元のファイルで返す。 */
@@ -72,7 +73,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-10d';
+export const RENDER_VERSION = 'render-2026-12-10e';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -137,6 +138,9 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   // 受領原稿があれば、見本の各ページの文章は Elith の原文だけを置く (LLM の言い換えを並べない)。
   // 対応表に無い章が来たら例外 (紙面を作らない)。受領原稿が無い古い文書だけ従来の LLM 原稿で組む。
   const E: ElithPlan | null = doc.elithText?.length ? planElithLayout(doc.elithText) : null;
+  // LLM が Elith 原文から番号で選んだ文 (原稿の指紋が一致するときだけ)。無ければ選ぶ欄・強調・テーマ写真・次の行動は出さない
+  const sel = E ? usableSelection(doc.elithSelection, doc.elithText) : null;
+  const selCat = E && sel ? sentenceById(E) : null;
   // 受領原稿の無い文書を LLM 原稿だけで組むのは、旧版処理と明示した文書だけ (正式な V2 では止める)
   if (!E && !doc.legacyLlmLayout) throw new Error('elith_source_missing: no Elith manuscript to render');
   const subsOf = (slot: Slot) => E?.bySlot.get(slot) ?? [];
@@ -195,14 +199,14 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   /** 情報表示欄: Elith 原稿の文を再掲 (info-slots.ts の規則)。当たる文が無ければ見出しだけの枠 (未充足として data-unfilled) */
   const infoCard = (title: string, slot: InfoSlot, tone: 'good' | 'warn') => {
     // 再掲 (data-elc): 原文の主たる掲載は別の場所にある欄 (表紙・別ページの原稿)
-    const pk = E ? pickInfoSlot(E, slot) : null;
+    const pk = E ? pickInfoSlot(E, slot, sel) : null;
     if (!pk || pk.status !== 'filled') return hiddenSlot(slot, pk?.status);
-    return card(title, `<ul class="dots ${tone}">${pk.items.filter((it) => it.ref.line.kind === 'p').map((it) => copyEl(it.key, it.ref, 'li', '', it.text)).join('')}</ul>`);
+    return card(title, `<ul class="dots ${tone}">${pk.items.filter((it) => it.ref.line.kind === 'p' || it.ref.line.kind === 'li').map((it) => copyEl(it.key, it.ref, 'li', '', it.text)).join('')}</ul>`);
   };
   /** 主たる掲載 (data-elk): 対応表の原文をこの欄に置き、流し込みからは外す (同じ文を 2 度出さない) */
   const placedHere = new Set<string>();
   const slotCard = (title: string, slot: InfoSlot, cls = 'card') => {
-    const pk = E ? pickInfoSlot(E, slot) : null;
+    const pk = E ? pickInfoSlot(E, slot, sel) : null;
     if (!pk || pk.status !== 'filled') return hiddenSlot(slot, pk?.status);
     const inner = pk.subs.map((x) => {
       const refs = x.body.filter((r) => pk.refs.includes(r));
@@ -233,36 +237,29 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   // Elith のアブストラクト: 段落ごとに 1 枚 (見本の行動カードの型)。写真は段落の語で選ぶ (文は変えない)。
   const absCards: string[] = [];
   if (E) {
-    const themeOf = (t: string) => (/\u98df\u4e8b/.test(t) ? 'diet' : /\u8eab\u4f53\u6d3b\u52d5|\u904b\u52d5/.test(t) ? 'exercise' : /\u4f11\u990a|\u7761\u7720/.test(t) ? 'sleep'
-      : /\u98f2\u9152/.test(t) ? 'alcohol' : /\u691c\u67fb|\u53d7\u8a3a/.test(t) ? 'checkup' : '');
-    const groups: { key: string; refs: LineRef[] }[] = [];
-    for (const x of subsOf('cover')) {
-      if (x.heading) groups.push({ key: x.key, refs: [x.heading] });
-      for (const r of x.body) {
-        if (r.line.kind === 'p' || !groups.length) groups.push({ key: x.key, refs: [r] });
-        else groups[groups.length - 1].refs.push(r);
-      }
-    }
+    // テーマ (写真・見出し) は LLM が塊ごとに選んだもの (2026-12-10・語の一致で決めない)。選択が無ければ写真も見出しも付けない
+    const groups = coverGroups(subsOf('cover'));
+    const themeOf = (g: { id: string }) => sel?.coverThemes[g.id] ?? '';
     // 見本の 5 つの行動 (食事・身体活動・休養・飲酒・検査結果)。アブストラクトに無い行動は、受領原稿の該当章の
     // 最初の文を**そのまま再掲**して枠を埋める (data-elc。文は作らない)。該当章が無ければその枠は出さない。
     // 見本の「記録：」行 = 原稿の行動の記録項目 (テーマで対応。記録する対象だけを書いた項目で、助言は書き足さない)
     // 「記録：」の行は LLM の文だったので Elith 配置では出さない (Elith 原稿に記録項目は無い)
     const track = (th: string) => (APPROVED.coverTrack[th] ? `<p class="track">${esc(L.tracking)}${esc(APPROVED.coverTrack[th])}</p>` : '');
-    const covered = new Set(groups.map((g) => themeOf(g.refs.map((r) => r.line.display).join(''))));
+    const covered = new Set(groups.map((g) => themeOf(g)));
     const extra: { th: string; key: string; ref: LineRef }[] = [];
     const firstP = (x: Sub | undefined) => x?.body.find((r) => r.line.kind === 'p' || r.line.kind === 'li');
-    if (!covered.has('alcohol')) {
+    // 塊のテーマが分からない回 (選択なし) は、同じ行動を 2 度出しかねないので再掲の枠を足さない
+    if (sel && !covered.has('alcohol')) {
       const x = E.subs.find((y) => y.key === 'lifestyle' && y.heading && /\u98f2\u9152/.test(y.heading.line.display)); const r = firstP(x);
       if (x && r) extra.push({ th: 'alcohol', key: x.key, ref: r });
     }
-    if (!covered.has('checkup')) {
+    if (sel && !covered.has('checkup')) {
       const x = E.subs.find((y) => y.key === 'medical_visit'); const r = firstP(x);
       if (x && r) extra.push({ th: 'checkup', key: x.key, ref: r });
     }
     const total = groups.length + extra.length;
     groups.forEach((g, i) => {
-      const t = g.refs.map((r) => r.line.display).join('');
-      const th = themeOf(t); const ph = th ? (p[`act_${th}`] ?? p[th]) : undefined;
+      const th = themeOf(g); const ph = th ? (p[`act_${th}`] ?? p[th]) : undefined;
       const num = `<span class="num">${romans[i] ?? i + 1}</span>`;
       absCards.push(`<div class="act${total % 2 === 1 && i === total - 1 ? ' wide' : ''}${ph ? '' : ' nophoto'}">${ph ? `<div class="act-photo" style="background-image:url('${attr(ph)}')">${num}</div>` : ''}
       <div class="act-b">${ph ? '' : num}${th ? `<h3>${esc((L as Record<string, string>)[`abs_${th}`] ?? '')}</h3>` : ''}${g.refs.map((r) => (r.line.kind === 'p' ? lineEl(g.key, r, 'p', 'abs') : bodyHtml(g.key, [r]))).join('')}${track(th)}</div></div>`);
@@ -399,19 +396,15 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     // 見本 p6: 系統ごとのカード = 確認バッジ・検査値の行・基準 (検査 JSON) ＋ 説明 (受領原稿) ＋ 次の行動欄 (受領の「医療受診の目安」への案内)
     const norm = (t: string) => t.replace(/[\s\-\u2010-\u2015\u30FC()\uFF08\uFF09]/g, '').toLowerCase();
     const curFacts = doc.facts.filter((f) => sourceKind(f) === 'HealthCheckupData' && f.testDate === pd.checkupDate && typeof f.value === 'number');
-    const mv = E.subs.filter((x) => x.key === 'medical_visit');
     const cardF = (x: Sub) => {
       const t = norm([x.heading, ...x.body].filter((r): r is LineRef => !!r).map((r) => r.line.display).join(''));
       const fs2 = curFacts.filter((f) => t.includes(norm(f.name)));
       const out = fs2.some((f) => { const o = outOfRange(f); return o === 'high' || o === 'low'; });
-      // 次の行動 = 受領「医療受診の目安」で、基準範囲外の項目を名指ししている最初の文 (原文のまま再掲・作らない)
-      const outF = fs2.filter((f) => { const o = outOfRange(f); return o === 'high' || o === 'low'; });
-      let nextHit: { key: string; r: LineRef; t: string } | null = null;
-      for (const y of mv) for (const r of y.body) {
-        if (nextHit || (r.line.kind !== 'p' && r.line.kind !== 'li')) continue;
-        const t = r.line.display.match(/[^\u3002]+\u3002?/g)?.find((x) => outF.some((f) => norm(x).includes(norm(f.name))));
-        if (t) nextHit = { key: y.key, r, t };
-      }
+      // 次の行動 = 受領「医療受診の目安」から LLM がこの系統について選んだ 1 文 (原文のまま再掲・作らない・2026-12-10)。
+      // 基準範囲外の値がある系統だけに出す (値の判定は検査 JSON の基準範囲)
+      const nid = out && x.heading ? sel?.nextActions[`${x.key}:${x.heading.n}`] : null;
+      const nc = nid ? selCat?.get(nid) : undefined;
+      const nextHit = nc && nc.key === 'medical_visit' ? { key: nc.key, r: nc.ref, t: nc.text } : null;
       return `<div class="card find">${out ? `<span class="badge">${esc(L.check)}</span>` : ''}${x.heading ? lineEl(x.key, x.heading, 'h3') : ''}
         ${fs2.length ? `<p class="fv">${esc(fs2.map((f) => `${f.name} ${valueWithUnit(f)}`).join('\u3001'))}</p><p class="muted">${esc([`${srcName('HealthCheckupData')} ${jpDate(pd.checkupDate)}`, ...fs2.map((f) => refLabel(f)).filter(Boolean)].join('\uFF0F'))}</p>` : ''}
         ${bodyHtml(x.key, x.body)}${nextHit ? `<p class="next">${esc(L.nextSee)}${copyEl(nextHit.key, nextHit.r, 'span', '', nextHit.t)}</p>` : ''}</div>`;
@@ -544,7 +537,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   if (E) {
     // 見本 p12: 2 枚のカード (受領 §1 の段落) ／ 種目の帯 (受領 §2〜4 の見出しと種目名の再掲)
     // 「既にできていること」「改善したいこと」は運動 §1 の段落を対応表どおりに置く (info-slots.ts)。残りの段落はカードで続ける
-    const exFrames = `<div class="g2">${slotCard(L.exGood, 'exGood')}${slotCard(L.exImprove, 'exImprove')}</div>`;
+    const exFrames = `<div class="g2">${infoCard(L.exGood, 'exGood', 'good')}${infoCard(L.exImprove, 'exImprove', 'warn')}</div>`;
     const ex1: Blk[] = subsOf('exercise').flatMap((x, i) => [
       ...(x.heading ? [{ ...full(lineEl(x.key, x.heading, 'h2')), keepNext: true }] : []),
       ...(i === 0 ? [full(exFrames)] : []),
@@ -732,7 +725,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     .replace(/<div class="g2[^"]*">((?:<!--unfilled:[^>]*-->)+)<\/div>/g, '$1')
     .replace(/<div class="blk[^"]*">((?:<!--unfilled:[^>]*-->)+)<\/div>/g, '$1');
   // 重要文の強調 (emphasis.ts の位置表だけ・文字は変えない)
-  if (E) body = applyEmphasis(body, resolveEmphasis(E).targets).html;
+  if (E) body = applyEmphasis(body, resolveEmphasis(E, sel).targets).html;
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(L.reportTitle)}</title>
 <style>${fontFaces((assets.fontBase ?? '').replace(/\/$/, ''))}${CSS.replace('__FOOTER__', footer.replace(/["\\]/g, ''))}${CHART_CSS}</style></head><body>${body}<script>${FIT_JS}</script></body></html>`;
 }

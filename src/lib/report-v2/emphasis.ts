@@ -3,69 +3,33 @@
  *
  * - **文字は 1 つも変えない**。紙面を組み上げたあとの HTML で、原稿の文 (受領 JSON の「。」で終わる 1 文) を
  *   `<mark>` で囲むだけ。全文照合はタグを外して比べるので、強調の有無は完全性に影響しない。
- * - 強調する文は**下の表 (章キー・小見出し・段落・文の位置) だけ**で決める。語の一致・LLM・検査値の評価では決めない。
- *   表の小見出し・段落・文が原稿に無いときは何もしない (未知の構造は通常表示)。
+ * - 強調する文は **LLM が Elith 原文の文番号を選んだもの** (`elith-select.ts`・2026-12-10 発注者承認)。
+ *   それまでの「章・小見出し・段落・何文目か」の位置表は、原稿の書き方が変わると別の文に当たるので廃止した。
+ *   選択が無い回は何も強調しない。
  * - 色の意味: `key` = 淡いティール (原稿の重要文) / `gold` = 淡いゴールド (Elith が見出しで「最優先」と明示した所見)。
- *   色で医学的な危険度を新たに判定しない。
- * - 位置はこの受領原稿 (Elith 2026-12 形式) の章立てで確認したもの。原稿の形が変われば表を見直す。
+ *   ゴールドは小見出しの名前だけで決める (色で医学的な危険度を新たに判定しない)。
  */
-import type { ElithPlan, LineRef } from './elith-layout';
+import type { ElithPlan } from './elith-layout';
+import { sentenceById, type ElithSelection } from './elith-select';
 
 export type EmTone = 'key' | 'gold';
-/** heading = 小見出し (番号を除いた全文・null は見出しの無い章の冒頭) / paragraph・sentence は 0 始まり */
-export interface EmRule { key: string; heading: string | null; paragraph: number; sentence: number; tone: EmTone }
 
-const k = (key: string, heading: string | null, paragraph: number, sentence: number, tone: EmTone = 'key'): EmRule => ({ key, heading, paragraph, sentence, tone });
+/** ゴールドにする小見出し (Elith が「最優先」と書いた見出しそのもの) */
+export const GOLD_HEADINGS = new Set(['\u6700\u512a\u5148\u306e\u6240\u898b\u3068\u305d\u306e\u7406\u7531']);
+const title = (s: string) => s.replace(/^#+\s*/, '').replace(/^\d+[.\uFF0E\u3001]\s*/, '').trim();
 
-export const EMPHASIS_RULES: readonly EmRule[] = [
-  // 表紙 5 つの行動 (アブストラクト: 食事・身体活動・休養の各段落の現状と最初の行動)
-  k('abstract', null, 0, 0), k('abstract', null, 0, 2),
-  k('abstract', null, 1, 0), k('abstract', null, 1, 2),
-  k('abstract', null, 2, 0), k('abstract', null, 2, 2),
-  // 結果のポイント (総評: 良好な状態・注意点・確認の優先・今後の進め方)
-  k('summary', '現在の健康状態', 0, 0), k('summary', '現在の健康状態', 0, 6),
-  k('summary', '健康管理で大切にしたいこと', 0, 1),
-  k('summary', 'これからの進め方', 0, 0),
-  // 気になる数値 (検査値フィードバック: 各系統の結果の文)
-  k('blood_analysis', '腎機能', 0, 3), k('blood_analysis', '糖代謝', 0, 3), k('blood_analysis', '脂質代謝', 0, 3),
-  k('blood_analysis', '尿酸', 0, 2), k('blood_analysis', '肝機能', 0, 2), k('blood_analysis', '血球', 0, 2), k('blood_analysis', 'その他', 0, 2),
-  // 食事 (改善の目的と最初の一歩・続け方)
-  k('diet', '食事改善の目的', 0, 1), k('diet', '食事改善の目的', 0, 4),
-  k('diet', '続け方と注意点', 0, 0),
-  // 運動 (目標・各種目の始め方・安全)
-  k('exercise', '運動の目的と現在地', 1, 3),
-  k('exercise', '有酸素運動', 1, 1), k('exercise', '筋力を維持する運動', 1, 1),
-  k('exercise', '日常活動・疲労をためない動き', 0, 1), k('exercise', '安全に続けるポイント', 1, 0),
-  // 睡眠・ストレス (重視する点・相談の目安・選択肢・記録・小さな目標)
-  k('sleep', '睡眠の質を整える', 0, 1), k('sleep', '睡眠の質を整える', 2, 2),
-  k('sleep', 'ストレス対処法', 5, 1),
-  k('sleep', '個別コンディションの確認と記録', 3, 1),
-  k('sleep', '生活リズムを整える', 3, 1),
-  // 生活習慣 (飲酒の現状・各項目の行動提案の最初の文)
-  k('lifestyle', '飲酒習慣', 0, 0), k('lifestyle', '飲酒習慣', 1, 0),
-  k('lifestyle', '喫煙習慣', 1, 0), k('lifestyle', '仕事中の過ごし方', 1, 0), k('lifestyle', '通勤・移動の活かし方', 1, 0),
-  k('lifestyle', '余暇の充実と社会的なつながり', 1, 0), k('lifestyle', '健康管理習慣', 1, 0),
-  // 医療相談 (見出しが「最優先」と明示する所見だけゴールド)
-  k('medical_visit', '最優先の所見とその理由', 0, 0, 'gold'),
-  k('medical_visit', '相談先とタイミング', 0, 0), k('medical_visit', '相談時の準備と確認後の進め方', 0, 0),
-  // 栄養素 (確認の優先・主治医の指示)
-  k('nutrients', '優先栄養素と理由', 0, 2), k('nutrients', '補給方法', 0, 3),
-];
+export interface EmTarget { key: string; n: number; text: string; tone: EmTone; id: string }
 
-const title = (s: string) => s.replace(/^#+\s*/, '').replace(/^\d+[.．、]\s*/, '').trim();
-const sentences = (t: string) => t.match(/[^。]+。|[^。]+$/g) ?? [];
-
-export interface EmTarget { key: string; n: number; text: string; tone: EmTone; rule: EmRule }
-
-/** 表を原稿に当てて、強調する文 (章キー・行番号・文) を返す。当たらない規則は `missed`。 */
-export function resolveEmphasis(E: ElithPlan, rules: readonly EmRule[] = EMPHASIS_RULES): { targets: EmTarget[]; missed: EmRule[] } {
-  const targets: EmTarget[] = []; const missed: EmRule[] = [];
-  for (const rule of rules) {
-    const sub = E.subs.find((x) => x.key === rule.key && (rule.heading === null ? !x.heading : !!x.heading && title(x.heading.line.display) === rule.heading));
-    const p: LineRef | undefined = sub?.body.filter((r) => r.line.kind === 'p')[rule.paragraph];
-    const text = p ? sentences(p.line.display)[rule.sentence] : undefined;
-    if (!p || !text) { missed.push(rule); continue; }
-    targets.push({ key: rule.key, n: p.n, text, tone: rule.tone, rule });
+/** 選ばれた文番号を原稿に当てて、強調する文 (章キー・行番号・文) を返す。原稿に無い番号は `missed`。 */
+export function resolveEmphasis(E: ElithPlan, sel: ElithSelection | null): { targets: EmTarget[]; missed: string[] } {
+  const targets: EmTarget[] = []; const missed: string[] = [];
+  if (!sel) return { targets, missed };
+  const cat = sentenceById(E);
+  for (const id of sel.emphasis) {
+    const c = cat.get(id);
+    if (!c) { missed.push(id); continue; }
+    const gold = !!c.sub.heading && GOLD_HEADINGS.has(title(c.sub.heading.line.display));
+    targets.push({ key: c.key, n: c.ref.n, text: c.text, tone: gold ? 'gold' : 'key', id });
   }
   return { targets, missed };
 }

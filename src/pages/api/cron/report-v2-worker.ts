@@ -15,6 +15,8 @@ import { runReproduceOnce } from '../../../lib/report-v2/reproduce-run';
 import { preflightGate } from '../../../lib/report-v2/gemini-preflight';
 import { fillVisualsOnce, reviseStoredOnce } from '../../../lib/report-v2/chapter-revise';
 import { geminiTransport } from '../../../lib/report-v2/llm';
+import { selectElith } from '../../../lib/report-v2/elith-select';
+import { planElithLayout } from '../../../lib/report-v2/elith-layout';
 import { REPORT_V2_DEFAULT_MODEL } from '../../../lib/report-v2/llm';
 import { buildSyntheticFiles, MemorySource } from '../../../lib/report-v2/synthetic-fixture';
 
@@ -134,6 +136,13 @@ export const GET: APIRoute = async ({request}) => {
   const rerendered = await rerenderStored(db, { limit: 3, sourceFor: async (r) => {
     const kind = storedSourceKind(r.source_key);
     return kind === 'synthetic' ? new MemorySource(buildSyntheticFiles()) : kind === 's3' ? new S3Source(r.diagnostic_user_id) : null;
+  },
+  // 欄・強調・表紙のテーマ・次の行動は LLM が Elith 原文の文番号を選ぶ (2026-12-10 発注者承認: 実患者の原稿の送信も可)。
+  // 鍵が無い・Gemini が落ちた行は版を上げずに後でやり直す (rerender.ts)
+  select: async (sections) => {
+    const apiKey = import.meta.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error('GEMINI_API_KEY is not configured');
+    return selectElith(planElithLayout(sections), sections, await geminiTransport(apiKey, import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL));
   } }).catch((e) => [{ status: 'failed', error: String(e).slice(0, 120) }]);
   const gate = await preflightGate(db, import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL)
     .catch((e) => ({ ok: false, result: null, cached: false, error: String(e).slice(0, 120) }));
