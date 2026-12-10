@@ -16,11 +16,11 @@ import type { ElithPlan, LineRef, Sub } from './elith-layout';
 import type { ElithTextSection } from './elith-fulltext';
 import type { LlmTransport } from './llm';
 
-export const SELECT_VERSION = 'elith-select/1';
-export const SELECT_PROMPT_VERSION = 'report-v2-select/1.0';
+export const SELECT_VERSION = 'elith-select/2';
+export const SELECT_PROMPT_VERSION = 'report-v2-select/1.1';
 
 /** LLM が選ぶ情報欄 (見出し・小見出しで決まる欄は info-slots.ts の表のまま) */
-export const SELECT_SLOTS = ['dietGood', 'foodHave', 'foodTry', 'exGood', 'exImprove', 'sleepKeep', 'sleepImprove'] as const;
+export const SELECT_SLOTS = ['dietGood', 'foodHave', 'foodTry', 'exGood', 'exImprove', 'sleepKeep', 'sleepImprove', 'summaryKeep', 'summaryCheck'] as const;
 export type SelectSlot = (typeof SELECT_SLOTS)[number];
 export const COVER_THEMES = ['diet', 'exercise', 'sleep', 'alcohol', 'checkup'] as const;
 export type CoverTheme = (typeof COVER_THEMES)[number];
@@ -95,7 +95,11 @@ const SLOT_DEF: Record<SelectSlot, string> = {
   exImprove: '運動・身体活動について、改善したいこと・これから取り組むことを述べた文',
   sleepKeep: '睡眠・休養について、継続したい良い習慣・良好な点を述べた文 (注意点は選ばない。睡眠と関係ない文は選ばない)',
   sleepImprove: '睡眠・休養について、確認や改善が必要なことを述べた文 (睡眠・休養と関係ない文は選ばない)',
+  summaryKeep: '総評 (chapter=summary) の文のうち、検査結果や生活習慣で「できていること・良好で継続したいこと」を述べた文 (注意点・基準外・確認の勧め・データが無い旨の文は選ばない。良い点と注意点の両方を含む文は選ばない)',
+  summaryCheck: '総評 (chapter=summary) の文のうち、「改善や確認が必要なこと」(基準外の値・注意点・確認の勧め) を述べた文 (良好な点だけを述べた文は選ばない。良い点と注意点の両方を含む文は選ばない)',
 };
+/** 欄ごとに選んでよい章 (書いていない欄はどの章でもよい) */
+const SLOT_CHAPTERS: Partial<Record<SelectSlot, string[]>> = { summaryKeep: ['summary'], summaryCheck: ['summary'] };
 
 const THEME_DEF = 'diet=食事 / exercise=運動・身体活動 / sleep=睡眠・休養 / alcohol=飲酒 / checkup=検査結果・受診。どれにも当たらなければ null';
 
@@ -154,7 +158,8 @@ export function validateSelection(E: ElithPlan, raw: unknown, meta: { model: str
   };
   const slots: Partial<Record<SelectSlot, string[]>> = {};
   for (const s of SELECT_SLOTS) {
-    const v = ids(r.slots?.[s], () => true, LIMITS.perSlot);
+    const ch = SLOT_CHAPTERS[s];
+    const v = ids(r.slots?.[s], (c) => !ch || ch.includes(c.key), LIMITS.perSlot);
     if (v.length) slots[s] = v;
   }
   const perHead = new Map<string, number>();

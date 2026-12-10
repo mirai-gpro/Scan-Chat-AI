@@ -73,7 +73,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-10e';
+export const RENDER_VERSION = 'render-2026-12-10f';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -332,8 +332,9 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     // 見本 p3: タイル (検査 JSON) ／「できていること — 継続」「改善・確認が必要」／「今月の優先行動」。
     // 中身は総評の小見出しを対応表 (info-slots.ts) のとおりに置く。対応表に無い小見出しは後ろにカードで続ける。
     const ss = subsOf('summary');
-    const keepC = slotCard(L.strengths, 'summaryKeep');
-    const checkC = slotCard(L.improvements, 'summaryCheck');
+    // 2 枠は総評の文を LLM が選んで再掲 (data-elc)。総評の小見出しの全文はその下に原稿の順 (1→2→3→…) で載せる (2026-12-10)
+    const keepC = infoCard(L.strengths, 'summaryKeep', 'good');
+    const checkC = infoCard(L.improvements, 'summaryCheck', 'warn');
     const pri = pickInfoSlot(E, 'summaryPriority');
     let priHtml = hiddenSlot('summaryPriority', pri.status);
     if (pri.status === 'filled') {
@@ -343,11 +344,10 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
       priHtml = `<div class="note strong" data-slotcard="summaryPriority"><b>${esc(L.priority)}</b>${x.heading ? lineEl(x.key, x.heading, 'span', 'elh-in') : ''}${bodyHtml(x.key, x.body)}</div>`;
     }
     const restS = ss.filter((x) => !(x.heading && placedHere.has(`${x.key}:${x.heading.n}`)));
-    // 受領の順 (§1 現在の健康状態 → §2 これまでの変化) を崩さないよう DOM は原稿順、見た目の左右だけ見本どおり (CSS order)
-    // 対応表に無い小見出しは原稿の順のまま、優先行動の枠より前のものは前に・後のものは後に置く
+    // 総評の小見出しは原稿の順のまま、優先行動の枠より前のものは前に・後のものは後に置く
     const priN = pri.status === 'filled' ? ((pri.subs[0].heading ?? pri.subs[0].body[0])?.n ?? Infinity) : Infinity;
     const firstN = (x: Sub) => (x.heading ?? x.body[0])?.n ?? 0;
-    epages('summary', L.summaryEyebrow, L.summaryTitle, [full(`<div class="g2 swap">${checkC}${keepC}</div>`), ...restS.filter((x) => firstN(x) < priN).map((x) => half(subCard(x))), full(priHtml), ...restS.filter((x) => firstN(x) > priN).map((x) => half(subCard(x)))],
+    epages('summary', L.summaryEyebrow, L.summaryTitle, [full(`<div class="g2">${keepC}${checkC}</div>`), ...restS.filter((x) => firstN(x) < priN).map((x) => half(subCard(x))), full(priHtml), ...restS.filter((x) => firstN(x) > priN).map((x) => half(subCard(x)))],
       { pre: tiles ? `<div class="tiles">${tiles}</div>` : '' });
   } else pages.push(page(L.summaryEyebrow, L.summaryTitle, m.summary.lead,
     `${tiles ? `<div class="tiles">${tiles}</div>` : ''}

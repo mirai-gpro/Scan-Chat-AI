@@ -33,9 +33,10 @@ export const INFO_SLOT_RULES: Record<InfoSlot, SlotRule> = {
   // 食事 p2: 「今回、特に見直したいこと」は検査値 (事実) の欄。値が無い回は未充足
   dietFocus: { ref: null, reason: '検査値で示す欄 (今回の健診に基準範囲外の値が無い)' },
   dietGood: SELECT,
-  // 結果のポイント p3: 総評の小見出しをそのまま 3 つの枠へ (残りの小見出しはカード)
-  summaryKeep: { ref: { key: 'summary', heading: 'これまでの変化と生活習慣' } },
-  summaryCheck: { ref: { key: 'summary', heading: '現在の健康状態' } },
+  // 結果のポイント p3: 「できていること — 継続」「改善・確認が必要」は総評の文を LLM が選んで再掲 (2026-12-10 発注者指摘:
+  // 小見出しを丸ごと入れると枠の名前と中身が合わない = 「改善・確認」に良好の文が入った)。総評の全文は枠の下に原稿の順で載せる
+  summaryKeep: SELECT,
+  summaryCheck: SELECT,
   summaryPriority: { ref: { key: 'summary', heading: 'これからの進め方' } },
   // 食材の選び方 p8
   foodHave: SELECT,
