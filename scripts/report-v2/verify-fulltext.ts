@@ -127,7 +127,7 @@ async function main() {
     ok(!!r.html, `② ${name}: 紙面ができる`);
     if (!r.html) continue;
     { const band = r.html.match(/<div class="band-r">([\s\S]*?)<\/div>/)?.[1] ?? ''; // 2026-12-10 発注者指示: 実年齢に基準日の注記
-      ok(!/\u5b9f\u5e74\u9f62/.test(band) || band.includes('\u5b9f\u5e74\u9f62\u306f\u3001\u4eba\u9593\u30c9\u30c3\u30af\u30fb\u691c\u8a3a\u306e\u691c\u67fb\u65e5\u6642\u70b9\u3067\u306e\u5b9f\u5e74\u9f62\u3067\u3059\u3002'), `② ${name}: 表紙の実年齢に「検査日時点」の注記が添う`); }
+      ok(!/\u5b9f\u5e74\u9f62/.test(band) || band.includes('\u30a6\u30a7\u30eb\u30cd\u30b9\u5e74\u9f62\u3068\u5b9f\u5e74\u9f62\u306f\u3001\u3044\u305a\u308c\u3082\u4eba\u9593\u30c9\u30c3\u30af\u30fb\u691c\u8a3a\u306e\u691c\u67fb\u65e5\u6642\u70b9\u306e\u3082\u306e\u3067\u3059\u3002'), `② ${name}: 表紙の実年齢に「検査日時点」の注記が添う`); }
     const c = checkElithFullText(src, r.html);
     ok(c.ok, `② ${name}: 全文掲載 ${c.totals.shown}/${c.totals.textLines} 行・欠落 ${c.totals.missing}・改変 ${c.totals.altered}・URL ${c.totals.urlsShown}/${c.totals.urlsExpected}・未表示キー ${c.undisplayedKeys.join(',') || 'なし'}`);
     const pl = checkElithPlacement(src.sections, r.html);
