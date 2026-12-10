@@ -197,6 +197,8 @@ async function main() {
       ok(APPROVED.sheetDiet.every((t) => sheets.some((x) => x.includes(`<td>${t}</td>`))) && APPROVED.sheetLife.every((t) => sheets.some((x) => x.includes(`<td>${t}</td>`))), '② 見本 p17・p19: 食事・生活管理の定型項目がそろう');
       for (const [slot, t, is] of [['diet', 'すでに良い習慣', 'dietGood'], ['exercise', '既にできていること', 'exGood'], ['exercise', '改善したいこと', 'exImprove'], ['sleep', '継続したい習慣', 'sleepKeep'], ['sleep', '確認・改善したい習慣', 'sleepImprove']] as const)
         ok(seg(slot).includes(`<h3>${t}</h3>`) === (pickInfoSlot(planElithLayout(src.sections), is).status === 'filled'), `② 見本: ${slot} ページの「${t}」は中身があるときだけ出る`);
+      for (const is of ['dietGood', 'foodTry', 'sleepKeep'] as const) // 2026-12-10 Wellfort 指摘: 文の位置で決めていた 3 欄は出さない
+        ok(INFO_SLOT_RULES[is].ref === null && pickInfoSlot(planElithLayout(src.sections), is).status !== 'filled', `② 2026-12-10: ${is} は位置で文を決めない (出さない)`);
       { // 2026-12-09 重要文の強調: 位置表 (emphasis.ts) の文だけを、原文のまま <mark> で囲む
         const P = planElithLayout(src.sections);
         const { targets } = resolveEmphasis(P);

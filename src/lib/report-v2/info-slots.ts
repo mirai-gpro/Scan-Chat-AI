@@ -25,22 +25,22 @@ export interface SlotRule { ref: SlotRef | SlotRef[] | null; reason?: string }
 export const INFO_SLOT_RULES: Record<InfoSlot, SlotRule> = {
   // 食事 p2: 「今回、特に見直したいこと」は検査値 (事実) の欄。値が無い回は未充足
   dietFocus: { ref: null, reason: '検査値で示す欄 (今回の健診に基準範囲外の値が無い)' },
-  // 原稿全体を目で確認した対応 (2026-12-09 最終確認): アブストラクト第 1 段落 (食事) の第 1 文が現在の食事の良い点
-  dietGood: { ref: { key: 'abstract', heading: null, paragraph: 0, sentence: 0 } },
+  // 旧: アブストラクト第 1 段落第 1 文 (見本原稿 1 件で決めた位置。別の原稿では注意点の文が入った)
+  dietGood: { ref: null, reason: '2026-12-10 Wellfort 指摘で停止: 文の位置で決めると回ごとに意味が変わる (注意点が「良い習慣」に出た)。LLM の選択方式へ移すまで出さない' },
   // 結果のポイント p3: 総評の小見出しをそのまま 3 つの枠へ (残りの小見出しはカード)
   summaryKeep: { ref: { key: 'summary', heading: 'これまでの変化と生活習慣' } },
   summaryCheck: { ref: { key: 'summary', heading: '現在の健康状態' } },
   summaryPriority: { ref: { key: 'summary', heading: 'これからの進め方' } },
   // 食材の選び方 p8
   foodHave: { ref: null, reason: '原稿全体に、問診で確認できた食習慣の良い点を述べる文が無い (野菜は「普通」との記載のみ)' },
-  // 食事 §1 の第 4 文 (問診の野菜の認識と、主食・主菜・副菜の組み合わせの提案)。見本の改善候補も問診に基づく項目
-  foodTry: { ref: { key: 'diet', heading: '食事改善の目的', paragraph: 0, sentence: 3 } },
+  // 旧: 食事 §1 の第 4 文 (位置で決めていた)
+  foodTry: { ref: null, reason: '2026-12-10 Wellfort 指摘で停止: 文の位置で決めると回ごとに意味が変わる (注意点が「良い習慣」に出た)。LLM の選択方式へ移すまで出さない' },
   // 運動 p12: 運動 §1「運動の目的と現在地」の第 1 段落 (現在地) と第 2 段落 (注意点と目標)
   exGood: { ref: { key: 'exercise', heading: '運動の目的と現在地', paragraph: 0 } },
   exImprove: { ref: { key: 'exercise', heading: '運動の目的と現在地', paragraph: 1 } },
   // 睡眠 p14
-  // 総評 §2 の第 2 文「睡眠の質は良いと回答されています。」(見本の「睡眠の質を良いと感じている点」と同じ事実)
-  sleepKeep: { ref: { key: 'summary', heading: 'これまでの変化と生活習慣', paragraph: 0, sentence: 1 } },
+  // 旧: 総評 §2 の第 2 文 (位置で決めていた。別の原稿では腹囲の文が入る)
+  sleepKeep: { ref: null, reason: '2026-12-10 Wellfort 指摘で停止: 文の位置で決めると回ごとに意味が変わる (注意点が「良い習慣」に出た)。LLM の選択方式へ移すまで出さない' },
   // アブストラクトは見出しの無い 3 段落 (食事・身体活動・休養の順)。休養の段落を再掲する
   sleepImprove: { ref: { key: 'abstract', heading: null, paragraph: 2 } },
   // 医療相談 p16
