@@ -72,7 +72,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-10c';
+export const RENDER_VERSION = 'render-2026-12-10d';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -156,8 +156,12 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     // 見本の説明行 (固定の欄名) はそのまま。その後ろに Elith の章名 (section_name) を小さく添える。
     const names = E && opt.first !== false ? sectionNames(E, slot) : '';
     const subLabel = SUB_LABEL[slot] ?? '';
+    // 2026-12-10 Welltect 指摘: 大見出しは章の最初のページにだけ出し (続きのページは FIT_JS が h1 を写さない)、
+    // その下に章の内容を Elith の小見出しのまま並べる (再掲 data-elc・文は作らない・2 つ以上あるときだけ)
+    const heads = E && opt.first !== false && !TOC_SKIP.has(slot) ? subsOf(slot).filter((x): x is Sub & { heading: LineRef } => !!x.heading) : [];
+    const toc = heads.length >= 2 ? `<div class="toc"><span class="toc-l">${esc(L.tocLabel)}</span><ol>${heads.map((x) => copyEl(x.key, x.heading, 'li')).join('')}</ol></div>` : '';
     return `<section class="page${opt.cls ? ` ${opt.cls}` : ''}" data-slot="${slot}">${header()}
-  <p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subLabel || names ? `<p class="sub-l">${esc(subLabel)}${subLabel && names ? '<span class="elh-sep"> \uFF5C </span>' : ''}${names}</p>` : ''}
+  <p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subLabel || names ? `<p class="sub-l">${esc(subLabel)}${subLabel && names ? '<span class="elh-sep"> \uFF5C </span>' : ''}${names}</p>` : ''}${toc}
   ${opt.photo ? `<div class="photo" style="background-image:url('${attr(opt.photo)}')"></div>` : ''}
   ${body}
 </section>`;
@@ -166,6 +170,8 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
    * 1 ページ分の器に全ブロックを入れる。入りきらない分は、ブラウザが実寸を測って同じ見出し・同じデザインの
    * 続きのページへ段ごと移す (FIT_JS の split。文章は 1 文字も削らない・級数は変えない)。
    */
+  /** 内容の一覧を出さない章: メニュー (前半・後半で題が分かれ、品目は本文に並ぶ) と参考資料 */
+  const TOC_SKIP = new Set<Slot>(['menus', 'refs']);
   const epages = (slot: Slot, eyebrow: string, title: string, blks: Blk[], opt: { photo?: string; cls?: string; pre?: string; post?: string } = {}) => {
     if (!blks.length && !opt.pre) return;
     const pre = opt.pre ? `<div class="blk">${opt.pre}</div>` : '';
@@ -743,7 +749,7 @@ var ok=true,n=0;var isNote=function(c){return c.matches('.note')||(c.children.le
 document.querySelectorAll('section.page[data-cont]').forEach(function(c){var q=c.previousElementSibling;while(q&&q.hasAttribute('data-cont'))q=q.previousElementSibling;var f=q&&(q.querySelector('.flow')||q.querySelector('.acts')),cf=c.querySelector('.flow')||c.querySelector('.acts');if(f&&cf)while(cf.firstChild)f.appendChild(cf.firstChild);c.parentNode.removeChild(c);});
 document.querySelectorAll('section.page .flow').forEach(function(f){var p=f.closest('section.page');b.style.width='186mm';var over=function(x){return x.getBoundingClientRect().height>lim;};
 while(over(p)&&f.children.length>1){var np=p.cloneNode(false);np.setAttribute('data-cont','');np.classList.remove('fit1','fit2','fit3');
-[].forEach.call(p.children,function(ch){if(ch.matches('.preview-banner,header.ph,p.eyebrow,h1'))np.appendChild(ch.cloneNode(true));});
+[].forEach.call(p.children,function(ch){if(ch.matches('.preview-banner,header.ph,p.eyebrow'))np.appendChild(ch.cloneNode(true));});
 var nf=document.createElement('div');nf.className='flow';np.appendChild(nf);p.parentNode.insertBefore(np,p.nextSibling);
 while(over(p)&&f.children.length>1)nf.insertBefore(f.lastElementChild,nf.firstChild);
 while(f.children.length>1&&f.lastElementChild.classList.contains('kn'))nf.insertBefore(f.lastElementChild,nf.firstChild);
@@ -754,8 +760,8 @@ var over=function(){if(!cov)return p.getBoundingClientRect().height>lim;var fi=p
 ['fit1','fit2','fit3'].forEach(function(c){if(over())p.classList.add(c);});
 var ac=cov&&p.querySelector('.acts');
 if(ac&&over()&&ac.children.length>1){var np=document.createElement('section');np.className='page acts-cont';np.setAttribute('data-cont','');np.setAttribute('data-slot','cover');
-var bn=p.querySelector('.preview-banner'),hp=document.querySelector('section.page:not(.cover) header.ph'),ey=p.querySelector('p.eyebrow'),hd=p.querySelector('h2.big');
-[bn,hp,ey,hd].forEach(function(x){if(x)np.appendChild(x.cloneNode(true));});
+var bn=p.querySelector('.preview-banner'),hp=document.querySelector('section.page:not(.cover) header.ph'),ey=p.querySelector('p.eyebrow'),hd=null;
+[bn,hp,ey].forEach(function(x){if(x)np.appendChild(x.cloneNode(true));});
 var na=ac.cloneNode(false);np.appendChild(na);p.parentNode.insertBefore(np,p.nextSibling);
 while(over()&&ac.children.length>1)na.insertBefore(ac.lastElementChild,na.firstChild);
 b.style.width='186mm';if(np.getBoundingClientRect().height>lim)ok=false;n++;b.style.width='210mm';}
@@ -787,6 +793,7 @@ h1 { font-size: 21pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0
 .logos { display: flex; align-items: flex-end; gap: 6mm; } .lg1 { height: 13mm; } .lg1.big { height: 16mm; } .lg2 { height: 7mm; }
 .eyebrow { color: #a8835a; letter-spacing: .12em; font-size: 7.5pt; font-weight: 700; margin: 4mm 0 0; }
 .sub-l { color: #7d8585; font-size: 8.5pt; margin: 0 0 4mm; }
+.toc { display: flex; gap: 2.5mm; align-items: baseline; margin: -2mm 0 4mm; padding: 1.8mm 3mm; border-left: 2px solid #2a7c80; background: #f3f8f8; font-size: 8.5pt; line-height: 1.6; } .toc-l { flex: none; color: #2a7c80; font-weight: 700; } .toc ol { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: .5mm 4mm; } .toc li { color: #3c4646; } .page.fit3 .toc { margin-bottom: 2mm; padding-top: 1mm; padding-bottom: 1mm; }
 .page.fit1 .ph { margin-bottom: 3mm; } .page.fit1 h2 { margin: 3mm 0 1.5mm; } .page.fit1 .note { margin: 2mm 0; padding: 2mm 3mm; }
 .page.fit1 .card { padding-top: 2.5mm; padding-bottom: 2.5mm; } .page.fit1 .g2, .page.fit1 .g3, .page.fit1 .g4 { gap: 2.5mm; } .page.fit1 .sub-l { margin-bottom: 2.5mm; }
 .page.fit2 { line-height: 1.55; } .page.fit2 .photo { height: 20mm; margin-bottom: 2.5mm; } .page.fit2 h3 { margin-bottom: 1.2mm; padding-bottom: 1.2mm; } .page.fit2 .eyebrow { margin-top: 2mm; }

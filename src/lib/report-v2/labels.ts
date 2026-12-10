@@ -150,6 +150,8 @@ export const L = {
   subHm: '記録・栄養・相談の準備',
   subSheet: '1週間ごとに記入する確認表',
   subReview: '1か月の振り返りと次の確認',
+  /** 章の最初のページで、Elith の小見出しを並べる欄の名前 (2026-12-10) */
+  tocLabel: 'この章の内容',
   subRefs: '本報告書の作成で参照した資料',
   footer: 'Welltect | 健康づくりのための参考情報',
   footerDraft: '（試作版・医学的内容確認前）',
