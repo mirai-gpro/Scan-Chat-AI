@@ -40,6 +40,13 @@ export const GET: APIRoute = async ({ url }) => {
     if (error) return new Response('lookup_failed', { status: 503 });
     return new Response(JSON.stringify((data ?? []).map((r: { generation: unknown }) => r.generation)), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   }
+  if (url.searchParams.get('worker') === '1') {
+    // report-v2-worker の起動ごとの進み具合 (段階・行の種類・時間・エラーコードだけ。uid・本文は含まない)
+    const { data, error } = await (sb.schema('diagnosis') as any).from('report_v2_versions').select('generation')
+      .eq('diagnostic_user_id', SYN_UID).like('source_key', 'worker-run:%').order('started_at', { ascending: false }).limit(30);
+    if (error) return new Response('lookup_failed', { status: 503 });
+    return new Response(JSON.stringify((data ?? []).map((r: { generation: unknown }) => r.generation)), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+  }
   if (url.searchParams.get('reproduce') === '1') return reproduceSummary(sb);
   if (url.searchParams.get('revised') === '1') return revisedSummary(sb);
   if (url.searchParams.get('fulltext') === '1' && url.searchParams.get('rows') === '1') return fullTextRows(sb);
