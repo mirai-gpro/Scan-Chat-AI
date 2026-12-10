@@ -238,6 +238,8 @@ export interface ReportV2Document {
   elithUndisplayedKeys?: string[];
   /** 受領 JSON の health_age (表紙のウェルネス年齢に使う)。 */
   elithHealthAge?: number | null;
+  /** Elith 原稿から LLM が番号で選んだ文 (欄・強調・表紙のテーマ・次の行動)。原稿の指紋が一致するときだけ使う (2026-12-10) */
+  elithSelection?: import('./elith-select').ElithSelection | null;
   /** 旧版処理で組んだ文書 (受領原稿なし・LLM 原稿だけ)。正式な V2 では立たない。 */
   legacyLlmLayout?: boolean;
   audit: { reviewFlags: ReviewFlag[] };

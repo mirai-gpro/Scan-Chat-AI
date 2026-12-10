@@ -20,6 +20,8 @@ import { checkElithFullText, elithLines, extractElithSource, fullTextCheckMarkdo
 import { checkElithPlacement, planElithLayout } from '../../src/lib/report-v2/elith-layout';
 import { stubTransport } from './stub-llm';
 import { applyEmphasis, resolveEmphasis } from '../../src/lib/report-v2/emphasis';
+import { LIMITS, SELECT_SLOTS, sentenceCatalog, usableSelection, validateSelection, coverGroups, findingCards } from '../../src/lib/report-v2/elith-select';
+import { renderReportV2 } from '../../src/lib/report-v2/render';
 
 const PINS = { HealthCheckupData: '2025_12_25', HealthAgeData: '2025_12_25', Other: '2026_09_02', GeneticTestResultData: '2026_10_05', LifestyleQuestionnaireData: '2026_10_05' } as const;
 let pass = 0; const fails: string[] = [];
@@ -177,20 +179,22 @@ async function main() {
       ok(tracks.length >= 1 && tracks.every((t) => Object.values(APPROVED.coverTrack).includes(t)), '② 追加指示: 表紙の「記録：」は見本の承認済み固定文だけ (LLM 文ではない)');
       { // 2026-12-09 最終仕上げ: 情報表示欄は対応表 (章・小見出し・段落) だけで中身を決め、当たらない欄は未充足のまま残す
         const P = planElithLayout(src.sections);
+        const sel = usableSelection(r.document?.elithSelection, src.sections);
+        ok(!!sel && sel.dropped >= 1, '② 2026-12-10: 文番号の選択が保存され、原稿に無い番号は照合で捨てる');
         for (const slot of Object.keys(INFO_SLOT_RULES).filter((k) => k !== 'dietFocus') as (keyof typeof INFO_SLOT_RULES)[]) {
-          const pk = pickInfoSlot(P, slot);
+          const pk = pickInfoSlot(P, slot, sel);
           const unf = r.html.includes(`<!--unfilled:${slot}:${pk.status}-->`);
           const shown = new RegExp(`data-unfilled="${slot}"|data-slotcard="${slot}"><h3>[^<]*</h3></div>`).test(r.html);
           ok(pk.status === 'filled' ? !unf : unf && !shown, `② 強調・空欄: 情報表示欄 ${slot} は原文があれば掲載し、無いときは見出し・枠ごと出さず印だけ残す (${pk.status}${pk.reason ? `: ${pk.reason}` : ''})`);
           for (const it of pk.items.filter((x) => x.text !== undefined)) // 文単位の再掲は原文の 1 文そのまま (切り詰め・言い換えなし)
             ok(it.ref.line.display.includes(it.text!) && /\u3002$/.test(it.text!) && r.html.replace(/<mark class="em(?: em-g)?">|<\/mark>/g, "").includes(`data-elc="${it.key}:${it.ref.n}">${it.text!.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}<`), `② 最終確認: ${slot} の再掲は原稿の 1 文をそのまま (${it.key}:${it.ref.n})`);
         }
-        ok(!/match:|RegExp|\.test\(/.test(readFileSync('src/lib/report-v2/info-slots.ts', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '② 最終仕上げ: 情報表示欄の対応は語の一致で文を拾わない (章・小見出し・段落の表だけ)');
+        ok(!/match:|RegExp|\.test\(/.test(readFileSync('src/lib/report-v2/info-slots.ts', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '② 最終仕上げ: 情報表示欄の対応は語の一致で文を拾わない (見出しの表と LLM の文番号だけ)');
         const ss = seg('summary');
         ok(ss.includes('<h3>\u3067\u304d\u3066\u3044\u308b\u3053\u3068 \u2014 \u7d99\u7d9a</h3>') && ss.includes('<h3>\u6539\u5584\u30fb\u78ba\u8a8d\u304c\u5fc5\u8981</h3>') && /data-slotcard="summaryPriority"><b>\u4eca\u6708\u306e\u512a\u5148\u884c\u52d5\uff1a<\/b>/.test(ss), '② 見本 p3: 「できていること — 継続」「改善・確認が必要」「今月の優先行動」の枠');
         ok(/data-slotcard="summaryKeep">[\s\S]*?data-elk="summary"/.test(ss), '② 見本 p3: 枠の中身は総評の原文 (主たる掲載)');
         const fd = seg('food');
-        const fh = pickInfoSlot(P, 'foodHave').status === 'filled', ft = pickInfoSlot(P, 'foodTry').status === 'filled';
+        const fh = pickInfoSlot(P, 'foodHave', sel).status === 'filled', ft = pickInfoSlot(P, 'foodTry', sel).status === 'filled';
         ok(fd.includes('<h3>\u554f\u8a3a\u3067\u3067\u304d\u3066\u3044\u308b\u3053\u3068</h3>') === fh && fd.includes('<h3>\u6539\u5584\u5019\u88dc</h3>') === ft, '② 見本 p8: 「問診でできていること」「改善候補」は中身があるときだけ枠を出す');
         ok(!/<div class="g2[^"]*">(?:<!--unfilled:[^>]*-->)+<\/div>/.test(r.html) && !/<div class="g2[^"]*"><\/div>/.test(r.html), '② 強調・空欄: 中身の無いカードだけの並びは器ごと外す (空いた隙間を残さない)');
         const hm = seg('health');
@@ -202,24 +206,57 @@ async function main() {
       ok(sheets.length >= 4 && sheets.every((t) => [...t.matchAll(/<tr><td>([\s\S]*?)<\/td>/g)].every((c) => c[1] === '' || fixedRows.has(c[1]) || /^<span data-elc="[^"]+"[^>]*>[^<]+<\/span>$/.test(c[1]))),
         '② 見本 p17-19: チェックシートの行は見本の承認済み定型項目か Elith の再掲 (data-elc) だけ');
       ok(APPROVED.sheetDiet.every((t) => sheets.some((x) => x.includes(`<td>${t}</td>`))) && APPROVED.sheetLife.every((t) => sheets.some((x) => x.includes(`<td>${t}</td>`))), '② 見本 p17・p19: 食事・生活管理の定型項目がそろう');
+      const sel = usableSelection(r.document?.elithSelection, src.sections);
       for (const [slot, t, is] of [['diet', 'すでに良い習慣', 'dietGood'], ['exercise', '既にできていること', 'exGood'], ['exercise', '改善したいこと', 'exImprove'], ['sleep', '継続したい習慣', 'sleepKeep'], ['sleep', '確認・改善したい習慣', 'sleepImprove']] as const)
-        ok(seg(slot).includes(`<h3>${t}</h3>`) === (pickInfoSlot(planElithLayout(src.sections), is).status === 'filled'), `② 見本: ${slot} ページの「${t}」は中身があるときだけ出る`);
-      for (const is of ['dietGood', 'foodTry', 'sleepKeep'] as const) // 2026-12-10 Wellfort 指摘: 文の位置で決めていた 3 欄は出さない
-        ok(INFO_SLOT_RULES[is].ref === null && pickInfoSlot(planElithLayout(src.sections), is).status !== 'filled', `② 2026-12-10: ${is} は位置で文を決めない (出さない)`);
+        ok(seg(slot).includes(`<h3>${t}</h3>`) === (pickInfoSlot(planElithLayout(src.sections), is, sel).status === 'filled'), `② 見本: ${slot} ページの「${t}」は中身があるときだけ出る`);
+      for (const is of SELECT_SLOTS) // 2026-12-10: 文の位置で決めていた欄は LLM の選択だけ。選択が無ければ出さない
+        ok(INFO_SLOT_RULES[is].ref === null && INFO_SLOT_RULES[is].select === true && pickInfoSlot(planElithLayout(src.sections), is, null).status !== 'filled'
+          && pickInfoSlot(planElithLayout(src.sections), is, sel).status === ((sel?.slots[is]?.length ?? 0) > 0 ? 'filled' : 'unmapped'), `② 2026-12-10: ${is} は位置で文を決めず LLM の選択だけで出す`);
       { // 2026-12-09 重要文の強調: 位置表 (emphasis.ts) の文だけを、原文のまま <mark> で囲む
         const P = planElithLayout(src.sections);
-        const { targets } = resolveEmphasis(P);
+        const { targets } = resolveEmphasis(P, sel);
         const marks = [...r.html.matchAll(/<mark class="em( em-g)?">([\s\S]*?)<\/mark>/g)];
         const plain = (x: string) => x.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
-        ok(marks.length > 0 && marks.every((m) => targets.some((t) => t.text === plain(m[2]) && (t.tone === 'gold') === !!m[1])), `② 強調: 囲んだ文はすべて位置表の文そのもの (${marks.length} 箇所)`);
-        ok(marks.filter((m) => m[1]).every((m) => targets.find((t) => t.text === plain(m[2]))?.key === 'medical_visit'), '② 強調: ゴールドは医療受診の目安「最優先の所見」だけ');
+        ok(marks.length > 0 && marks.every((m) => targets.some((t) => t.text === plain(m[2]) && (t.tone === 'gold') === !!m[1])), `② 強調: 囲んだ文はすべて LLM が選んだ原稿の文そのもの (${marks.length} 箇所)`);
+        ok(marks.some((m) => m[1]) && marks.filter((m) => m[1]).every((m) => targets.find((t) => t.text === plain(m[2]))?.key === 'medical_visit'), '② 強調: ゴールドは医療受診の目安「最優先の所見」だけ');
         const bare = r.html.replace(/<mark class="em(?: em-g)?">|<\/mark>/g, '');
         ok(applyEmphasis(bare, targets).html === r.html, '② 強調: 強調は <mark> を挿すだけ (外すと元の紙面と同一・文字の追加・削除なし)');
-        const missed = resolveEmphasis(P).missed;
-        console.log(`  強調: 位置表 ${targets.length + missed.length} 件中 原稿に当たった ${targets.length} 件 / 紙面で囲めた ${marks.length} 箇所 / 当たらなかった規則 ${missed.length}`);
+        const missed = resolveEmphasis(P, sel).missed;
+        console.log(`  強調: 選択 ${targets.length + missed.length} 件中 原稿に当たった ${targets.length} 件 / 紙面で囲めた ${marks.length} 箇所 / 当たらなかった番号 ${missed.length}`);
       }
       const nb = f.match(/<p class="next">[\s\S]*?<\/p>/g) ?? [];
       ok(nb.length > 0 && nb.every((x) => /data-elc="medical_visit:/.test(x)), '② 見本 p6: 次の行動は受領「医療受診の目安」の原文 (data-elc) で、文を作らない');
+      { // 2026-12-10: 選択が無い (LLM が落ちた・原稿が変わった) 回は、選ぶ欄・強調・テーマ写真・次の行動を出さない (fail-closed)
+        const doc0 = JSON.parse(JSON.stringify(r.document)) as NonNullable<typeof r.document>;
+        const none = renderReportV2({ ...doc0, elithSelection: null }, {});
+        const stale = renderReportV2({ ...doc0, elithSelection: { ...doc0.elithSelection!, textHash: 'other' } }, {});
+        for (const [lab, h] of [['選択なし', none], ['原稿の指紋が違う', stale]] as const) {
+          ok(!/<mark class="em/.test(h) && !/<p class="next">/.test(h) && SELECT_SLOTS.every((is) => h.includes(`<!--unfilled:${is}:unmapped-->`)),
+            `② 2026-12-10 ${lab}: 強調・次の行動・選ぶ欄を出さない`);
+          const covH = h.slice(h.indexOf('data-slot="cover"'), h.indexOf('<section class="page', h.indexOf('data-slot="cover"') + 10));
+          const actHead = /<div class="act-b">(?:<span class="num">[^<]*<\/span>)?<h3>/;
+          ok(!actHead.test(covH) && !/data-elc="(?:lifestyle|medical_visit):/.test(covH) && actHead.test(r.html.slice(r.html.indexOf('data-slot="cover"'))), `② 2026-12-10 ${lab}: 表紙はテーマの見出し・再掲の枠を足さない (選択があるときは出る)`);
+          ok(checkElithFullText(src, h).ok, `② 2026-12-10 ${lab}: 全文掲載は選択の有無に関わらず合格`);
+        }
+      }
+      { // 2026-12-10: LLM の応答の照合 (原稿に無い番号・章違い・上限超え・重複は捨てる)
+        const P = planElithLayout(src.sections); const cat = sentenceCatalog(P);
+        const nonMv = cat.find((c) => c.key !== 'medical_visit')!.id; const mvId = cat.find((c) => c.key === 'medical_visit')!.id;
+        const cards = findingCards(P).map((c) => c.id); const g0 = coverGroups(P.bySlot.get('cover') ?? [])[0].id;
+        const v = validateSelection(P, {
+          slots: { dietGood: [cat[0].id, cat[0].id, 'x:1:0', cat[1].id, cat[2].id, cat[3].id], bogus: [cat[0].id] },
+          emphasis: [...cat.slice(0, 60).map((c) => c.id), 'no:0:0'],
+          coverThemes: [{ group: g0, theme: 'diet' }, { group: g0, theme: 'sleep' }, { group: 'no:1', theme: 'diet' }, { group: coverGroups(P.bySlot.get('cover') ?? [])[1]?.id ?? 'z', theme: 'hack' }],
+          nextActions: [{ card: cards[0], sentence: nonMv }, { card: cards[1], sentence: mvId }, { card: 'no:0', sentence: mvId }],
+        }, { model: 't', at: '2026-12-10T00:00:00Z', sections: src.sections });
+        ok(v.slots.dietGood?.length === LIMITS.perSlot && new Set(v.slots.dietGood).size === LIMITS.perSlot && !('bogus' in v.slots), '② 照合: 欄は 3 件まで・重複と原稿に無い番号を捨てる');
+        ok(v.emphasis.length <= LIMITS.emphasis && !v.emphasis.includes('no:0:0'), '② 照合: 強調は上限まで・原稿に無い番号を捨てる');
+        const perHead = new Map<string, number>(); for (const id of v.emphasis) { const c = cat.find((x) => x.id === id)!; const h = `${c.key}:${c.sub.heading?.n ?? -1}`; perHead.set(h, (perHead.get(h) ?? 0) + 1); }
+        ok([...perHead.values()].every((n) => n <= LIMITS.emphasisPerHeading), '② 照合: 強調は 1 つの小見出しにつき 2 件まで');
+        ok(v.coverThemes[g0] === 'diet' && !('no:1' in v.coverThemes) && Object.values(v.coverThemes).every((t) => t === null || ['diet', 'exercise', 'sleep', 'alcohol', 'checkup'].includes(t)), '② 照合: 表紙のテーマは実在する塊・決まった語だけ (最初の答えを採る)');
+        ok(v.nextActions[cards[0]] === null && v.nextActions[cards[1]] === mvId && !('no:0' in v.nextActions), '② 照合: 次の行動は「医療受診の目安」の文だけ');
+        ok(v.dropped > 0 && validateSelection(P, 'garbage', { model: 't', at: '', sections: src.sections }).emphasis.length === 0, '② 照合: 形の違う応答は何も採らない');
+      }
       ok(/\[\]\.every\.call\(nf\.children,isNote\)\)nf\.insertBefore\(f\.lastElementChild/.test(r.html), '② 注記だけのページを作らない (送り先が注記だけなら直前の段を一緒に送る)');
       const unesc = (x: string) => x.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
       const badCopies = [...r.html.replace(/<mark class="em(?: em-g)?">|<\/mark>/g, "").matchAll(/data-elc="([^":]+):(\d+)"[^>]*>([^<]*)</g)].filter(([, k, n, t]) => {
@@ -267,7 +304,8 @@ async function main() {
     ok(!checkElithPlacement(shSrc.sections, shHtml.replace('<section class="page" data-slot="refs"', '<section class="page elith-full" data-slot="refs"')).ok, '③ 末尾に全文の付録ページを足すと FAIL');
     // 対応表に無い章が来たら紙面を作らない (黙って捨てない)
     let llmCalls = 0;
-    const counting = (t: ReturnType<typeof stubTransport>) => ({ model: t.model, calls: t.calls, generate: (s: string, u: string, sc: unknown) => { llmCalls++; return t.generate(s, u, sc); } });
+    // 文番号の選択 (select_elith・2026-12-10 承認) は文を書かないので数えない。原稿を書かせる呼び出しだけ数える
+    const counting = (t: ReturnType<typeof stubTransport>) => ({ model: t.model, calls: t.calls, generate: (s: string, u: string, sc: unknown) => { if (JSON.parse(u).task !== 'select_elith') llmCalls++; return t.generate(s, u, sc); } });
     const run = (files: SyntheticFile[]) => runReportV2(new MemorySource(files), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS as never, displayName: 'テスト', synthetic: true,
       now: () => new Date('2026-12-09T00:00:00Z'), llm: counting(stubTransport('ok')) });
     const u1 = await run(withReport((r) => { r.extra_tips = { section_name: '追加の助言', text: '本文 A。' }; }));

@@ -664,6 +664,23 @@ async function main() {
       ok(rr[0]?.status === 'rerendered' && rows[0].document.references.length === 11 && rows[0].document.renderVersion === RENDER_VERSION, `⑲ 保存済みの報告書へ 11 件を反映 (${JSON.stringify(rr[0])})`);
       ok(JSON.stringify(rows[0].document.manuscript) === manuscriptBefore && rows[0].html.includes('/fonts/report-v2/'), '⑲ 原稿は変えずに組版だけ作り直す');
       ok((await rerenderStored(fakeDb(rows), { sourceFor: async () => new MemorySource(files) })).length === 0, '⑲ 作り直し済みの行は繰り返さない');
+      { // 2026-12-10: 文番号の選択 (LLM) が無い行は作り直しのときに選ぶ。落ちたら版を上げず後でやり直す・原稿が同じなら選び直さない
+        const { selectElith } = await import('../../src/lib/report-v2/elith-select');
+        const { planElithLayout } = await import('../../src/lib/report-v2/elith-layout');
+        const base = structuredClone(g11.document!) as any; base.renderVersion = 'old'; base.elithSelection = null;
+        const rowsS: Record<string, any>[] = [{ id: 's1', diagnostic_user_id: SYN_UID, source_key: 'synthetic:s:m', status: 'ready', selected_generation: '2026_11_29', document: structuredClone(base), generation: {}, updated_at: 't0', html: 'x' }];
+        const bad = await rerenderStored(fakeDb(rowsS), { sourceFor: async () => new MemorySource(files), select: async () => { throw new Error('503 (stub)'); } });
+        ok(bad[0]?.status === 'select_pending' && rowsS[0].document.renderVersion === 'old' && rowsS[0].html === 'x' && !rowsS[0].generation?.rerenderFail && !!rowsS[0].generation?.rerenderTry,
+          `⑲ 2026-12-10: 選択の LLM が落ちた行は書き換えず、失敗として記録せず後でやり直す (${JSON.stringify(bad[0])})`);
+        rowsS[0].generation = {};
+        let calls = 0;
+        const sel = async (secs: any) => { calls++; return selectElith(planElithLayout(secs), secs, stubTransport('ok')); };
+        const good = await rerenderStored(fakeDb(rowsS), { sourceFor: async () => new MemorySource(files), select: sel });
+        ok(good[0]?.status === 'rerendered' && calls === 1 && !!rowsS[0].document.elithSelection && /<mark class="em/.test(rowsS[0].html), '⑲ 2026-12-10: 選択が無い行は作り直しで 1 回だけ選び、紙面に反映する');
+        rowsS[0].document.renderVersion = 'old2';
+        await rerenderStored(fakeDb(rowsS), { sourceFor: async () => new MemorySource(files), select: sel });
+        ok(calls === 1 && rowsS[0].document.renderVersion === RENDER_VERSION, '⑲ 2026-12-10: 原稿が同じなら選び直さない (組版の版が変わっても LLM を呼ばない)');
+      }
       ok((await referencesFromSource(new MemorySource(files), '../x')) === null, '⑲ 世代の形でなければ読まない');
       // 2026-12-09 実障害: 改訂版 (revised:) の受領を読めず作り直せない行が先頭に残り、後ろの行が永久に作り直されなかった
       ok(storedSourceKind('revised:diet-wording-2026-12-08a:output/user/u/date/2026_12_05/') === 's3' && storedSourceKind('revised:a:revised:b:reproduce:c:output/user/u/') === 's3'
