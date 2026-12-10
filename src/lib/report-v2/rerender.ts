@@ -73,18 +73,28 @@ export function storedSourceKind(sourceKey: string): 'synthetic' | 's3' | null {
   return null;
 }
 
+/** 記録用の行の種類 (uid を含まない) */
+export function traceKind(sourceKey: string): string {
+  const k = sourceKey.startsWith('revised:') ? 'revised:' + sourceKey.split(':')[1] : sourceKey.startsWith('output/') ? 'normal' : sourceKey.split(':')[0];
+  return k.slice(0, 60);
+}
+
 export async function rerenderStored(db: Db, opts: {
   sourceFor: (row: Row) => Promise<ReportSource | null>; limit?: number; budgetMs?: number;
   /** Elith 原文から LLM に文番号を選ばせる (2026-12-10)。原稿に合う選択が無い行だけ呼ぶ。無ければ選択なしで組む (検証用) */
   select?: (sections: ElithTextSection[]) => Promise<ElithSelection>;
+  /** 進み具合の記録 (2026-12-10: 作り直しが止まった原因を外から見るため)。行の種類・段階・時間・エラーコードだけ (uid・本文は渡さない) */
+  trace?: (e: { ev: string; kind?: string; ms?: number; n?: number; error?: string }) => Promise<void> | void;
 }): Promise<RerenderResult[]> {
+  const t0 = Date.now();
+  const tr = async (e: { ev: string; kind?: string; n?: number; error?: string }) => { try { await opts.trace?.({ ...e, ms: Date.now() - t0 }); } catch { /* 記録の失敗で作り直しを止めない */ } };
   // 先に版だけを見る (document には写真が埋め込まれていて重いので、作り直す行だけを 1 件ずつ読む)
   const { data, error } = await db.from('report_v2_versions')
     .select('id,status,rv:document->>renderVersion,fv:generation->rerenderFail->>render_version,fc:generation->rerenderFail->>code,fx:generation->rerenderFail->>v,tv:generation->rerenderTry->>render_version,ta:generation->rerenderTry->>at')
     .in('status', ['ready', 'needs_review']).not('document', 'is', null)
     .not('source_key', 'like', 'image-probe:%') // 画像の疎通確認の記録 (報告書ではない)
     .order('updated_at', { ascending: false }).limit(1000);
-  if (error || !Array.isArray(data)) return [];
+  if (error || !Array.isArray(data)) { await tr({ ev: 'candidates_failed', error: String(error?.message ?? error ?? 'not_array').slice(0, 120) }); return []; }
   // 受領を読めない行・作り直せない行は版を上げないので次の起動でも先頭に残る。そこで止まると後ろの行が
   // 永久に作り直されない (2026-12-09 実障害 2 回目: 試行を limit の 4 倍・候補を最新 50 行に絞っていたため、
   // 作り直せない行が先頭を埋めると古い報告書へ届かなかった)。→ 候補は全行 (版だけの軽い問い合わせ)・
@@ -101,6 +111,7 @@ export async function rerenderStored(db: Db, opts: {
     .filter((r) => r.rv !== RENDER_VERSION && !(r.fv === RENDER_VERSION && r.fc && r.fx === '2'))
     .filter((r) => !(r.tv === RENDER_VERSION && r.ta && now0 - Date.parse(r.ta) < RETRY_AFTER_MS))
     .map((r) => r.id);
+  await tr({ ev: 'candidates', n: ids.length });
   /** 作り直せなかった理由を行に記録する (document・html・status・updated_at は変えない)。理由はコードと章キーだけ (原稿の文は入れない) */
   const markFail = async (row: Row, status: string, error?: string) => {
     const code = error ? error.split(':').slice(0, 2).join(':').toLowerCase().replace(/[^a-z_:]/g, '').slice(0, 60) : '';
@@ -111,10 +122,12 @@ export async function rerenderStored(db: Db, opts: {
   };
   const out: RerenderResult[] = [];
   for (const id of ids) {
-    if (out.filter((r) => r.status === 'rerendered').length >= limit || Date.now() > deadline) break;
+    if (out.filter((r) => r.status === 'rerendered').length >= limit || Date.now() > deadline) { await tr({ ev: 'stop', n: out.length }); break; }
     const one = await db.from('report_v2_versions').select('id,diagnostic_user_id,source_key,status,selected_generation,document,generation,updated_at').eq('id', id).maybeSingle();
-    if (!one.data?.document) continue;
+    if (!one.data?.document) { await tr({ ev: 'load_failed', error: String(one.error?.message ?? 'no_document').slice(0, 120) }); continue; }
     const row = one.data as Row;
+    const kind = traceKind(row.source_key);
+    await tr({ ev: 'loaded', kind });
     // 試し始めの印 (document・html・status・updated_at は変えない)。最後まで進めば下の更新で generation ごと置き換わって消える。
     await db.from('report_v2_versions').update({ generation: { ...(row.generation ?? {}), rerenderTry: { render_version: RENDER_VERSION, at: new Date().toISOString() } } })
       .eq('id', row.id).eq('updated_at', row.updated_at).then(() => undefined, () => undefined);
@@ -135,8 +148,9 @@ export async function rerenderStored(db: Db, opts: {
       // 選ぶ欄・強調・表紙のテーマ・次の行動の選択 (2026-12-10)。LLM が落ちた回は版を上げず、試し始めの印を残して
       // RETRY_AFTER_MS 後にやり直す (失敗として記録しない = Gemini の一時的な不調で永久に選択なしにしない)
       if (opts.select && !doc.legacyLlmLayout && doc.elithText?.length && !usableSelection(doc.elithSelection, doc.elithText)) {
-        try { doc.elithSelection = await opts.select(doc.elithText); }
+        try { doc.elithSelection = await opts.select(doc.elithText); await tr({ ev: 'selected', kind }); }
         catch (e) {
+          await tr({ ev: 'select_failed', kind, error: String(e instanceof Error ? e.message : e).slice(0, 120) });
           out.push({ id: row.id, sourceKey: row.source_key, status: 'select_pending', error: String(e instanceof Error ? e.message : e).slice(0, 120) });
           continue;
         }
@@ -152,11 +166,13 @@ export async function rerenderStored(db: Db, opts: {
       const upd = await db.from('report_v2_versions').update({ html, document: doc, status, generation: { ...withoutTry(row.generation), rerenders: rr, elithFullText: gate.summary }, updated_at: now })
         .eq('id', row.id).eq('updated_at', row.updated_at).select('id').maybeSingle();
       if (upd.error) throw new Error(String(upd.error.message ?? upd.error).slice(0, 200));
+      await tr({ ev: upd.data ? 'rerendered' : 'lost', kind });
       out.push(upd.data ? { id: row.id, sourceKey: row.source_key, status: 'rerendered', references: doc.references.length, refsFrom: refs ? 'source' : 'kept', fullText: gate.summary }
         : { id: row.id, sourceKey: row.source_key, status: 'lost' });
     } catch (e) {
       const msg = String(e instanceof Error ? e.message : e).slice(0, 200);
       out.push({ id: row.id, sourceKey: row.source_key, status: 'failed', error: msg });
+      await tr({ ev: 'failed', kind, error: msg.slice(0, 120) });
       await markFail(row, 'failed', msg);
     }
   }

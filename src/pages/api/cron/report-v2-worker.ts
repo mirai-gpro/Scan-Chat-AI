@@ -19,6 +19,7 @@ import { selectElith } from '../../../lib/report-v2/elith-select';
 import { planElithLayout } from '../../../lib/report-v2/elith-layout';
 import { REPORT_V2_DEFAULT_MODEL } from '../../../lib/report-v2/llm';
 import { buildSyntheticFiles, MemorySource } from '../../../lib/report-v2/synthetic-fixture';
+import { startBeat } from '../../../lib/report-v2/worker-beat';
 
 export const prerender = false;
 export const config = { maxDuration: 800 };
@@ -45,6 +46,8 @@ export const GET: APIRoute = async ({request}) => {
   const sb = getServerSupabase();
   if (!sb) return json({ok:false,error:'database_not_configured'},503);
   const db = sb.schema('diagnosis') as any;
+  // 起動ごとの進み具合 (段階・行の種類・時間・エラーコードだけ)。?worker=1 で読める (2026-12-10)
+  const beat = await startBeat(db);
   // One candidate per invocation; on every subsequent cron tick, continue with remaining rows.
   const {data: rows, error: scanErr} = await db.from('diagnosis_results')
     .select('diagnostic_user_id,source_key,received_at').eq('status','received')
@@ -102,6 +105,7 @@ export const GET: APIRoute = async ({request}) => {
       const {data: profile} = await db.from('app_users').select('display_name_cache')
         .eq('diagnostic_user_id',row.diagnostic_user_id).maybeSingle();
       const displayName = profile?.display_name_cache ? String(profile.display_name_cache) + '様' : 'お客様';
+      await beat.step('receipt_generating');
       const result = await runLiveReportV2(row.diagnostic_user_id,displayName);
       if (result.selectedGeneration !== gen) throw new Error('selected_generation_changed');
       const status = result.status === 'complete_pending_approval' ? 'ready'
@@ -133,7 +137,8 @@ export const GET: APIRoute = async ({request}) => {
   // 【2026-12-09 再開・発注者指示「既存の報告書も新しい紙面で作り直して」】保存済み報告書を組版だけ作り直す
   // (文章・写真・グラフは再生成しない)。LLM を使わず安いので、改訂・見本再現・写真より先に毎回行う。
   // 全文照合の結果は記録だけで公開状態は変えない (#429 の停止はそのまま)。
-  const rerendered = await rerenderStored(db, { limit: 3, sourceFor: async (r) => {
+  await beat.step('rerender');
+  const rerendered = await rerenderStored(db, { limit: 3, trace: (e) => beat.add(e), sourceFor: async (r) => {
     const kind = storedSourceKind(r.source_key);
     return kind === 'synthetic' ? new MemorySource(buildSyntheticFiles()) : kind === 's3' ? new S3Source(r.diagnostic_user_id) : null;
   },
@@ -144,13 +149,16 @@ export const GET: APIRoute = async ({request}) => {
     if (!apiKey) throw new Error('GEMINI_API_KEY is not configured');
     return selectElith(planElithLayout(sections), sections, await geminiTransport(apiKey, import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL));
   } }).catch((e) => [{ status: 'failed', error: String(e).slice(0, 120) }]);
+  await beat.step('after_rerender', { rerendered: rerendered.map((r) => r.status) });
   const gate = await preflightGate(db, import.meta.env.REPORT_V2_MODEL || REPORT_V2_DEFAULT_MODEL)
     .catch((e) => ({ ok: false, result: null, cached: false, error: String(e).slice(0, 120) }));
+  await beat.step('gate', { gate_ok: gate.ok });
   const reproduce = gate.ok
     ? await runReproduceOnce(db).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
     : { status: 'blocked_by_gemini_preflight', preflight_status: gate.result?.status ?? null };
   if (['ready', 'needs_review', 'failed'].includes(String(reproduce.status))) return json({ ok: true, status: 'reproduce_ran', reproduce, rerendered });
   // 保存済みの報告書を「必要な章だけ」改訂する (発注者指示 2026-12-06 P1)。原稿全体・写真は作り直さない。1 起動 1 件。
+  await beat.step('revise', { reproduce: String(reproduce.status) });
   const revised = gate.ok
     ? await reviseStoredOnce(db, {
         llm: async () => {
@@ -163,6 +171,7 @@ export const GET: APIRoute = async ({request}) => {
     : { status: 'blocked_by_gemini_preflight' };
   if (['ready', 'needs_review', 'failed'].includes(String(revised.status))) return json({ ok: true, status: 'revise_ran', revised, rerendered });
   // 写真・グラフが無い保存済みの報告書に、写真・グラフだけを足す (文章は作り直さない)。1 起動 1 件。
+  await beat.step('visuals', { revised: String(revised.status) });
   const visualsFilled = gate.ok
     ? await fillVisualsOnce(db, {
         llm: async () => {
@@ -174,11 +183,14 @@ export const GET: APIRoute = async ({request}) => {
       }).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }))
     : { status: 'blocked_by_gemini_preflight' };
   if (['ready', 'needs_review', 'failed'].includes(String(visualsFilled.status))) return json({ ok: true, status: 'visuals_filled', visualsFilled, rerendered });
+  await beat.step('image_probe', { visuals: String(visualsFilled.status) });
   const probe = await runImageProbe(db).catch((e) => ({ status: 'probe_error', error: String(e).slice(0, 120) }));
   const photos = probe.status === 'probe_ok'
     ? await fillMissingPhotos(db).catch((e) => ({ status: 'photo_fill_failed', error: String(e).slice(0, 120) }))
     : { status: 'skipped_until_probe_ok' };
   if (['photos_filled', 'photos_partial', 'photo_fill_failed'].includes(String(photos.status))) return json({ok:true,status:'no_pending_generations',rerendered,probe,photos});
+  await beat.step('synthetic', { photos: String(photos.status) });
   const synthetic = await runSyntheticOnce(db).catch((e) => ({ status: 'failed', error: String(e).slice(0, 120) }));
+  await beat.step('done', { synthetic: String((synthetic as { status?: unknown }).status) });
   return json({ok:true,status:'no_pending_generations',rerendered,probe,photos,synthetic});
 };
