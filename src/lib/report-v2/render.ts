@@ -73,7 +73,7 @@ function checkTable(items: EvidenceText[]) {
 }
 
 /** 組版の版。上げると保存済みの紙面を、原稿・写真・グラフはそのまま、組版だけ作り直す (`rerender.ts`)。 */
-export const RENDER_VERSION = 'render-2026-12-10f';
+export const RENDER_VERSION = 'render-2026-12-16a';
 
 /**
  * 日本語書体 = 完成見本と同じ Noto Sans CJK JP (本文 400/700) / Noto Serif CJK JP Bold (見出し)。
@@ -123,14 +123,16 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   ].filter(Boolean);
   const bannerHtml = banners.map((b) => `<div class="preview-banner">${esc(b)}</div>`).join('');
 
+  // ロゴ (2026-12-16 Wellfort レビュー③): 左に Welltect (大)・右に Wellfort (小)。公式の画像をそのまま使い、縦横比は変えない
+  const welltectImg = (cls: string) => (assets.welltectLogo ? `<img src="${attr(assets.welltectLogo)}" alt="Welltect" class="${cls}">` : '<b class="lg-text">Welltect</b>');
+  const wellfortImg = (cls: string) => (assets.wellfortLogo ? `<img src="${attr(assets.wellfortLogo)}" alt="Wellfort" class="${cls}">` : '<b class="lg-text sm">Wellfort</b>');
   const header = () => `${bannerHtml}<header class="ph">
-  <div class="logos">${assets.wellfortLogo ? `<img src="${attr(assets.wellfortLogo)}" alt="Wellfort" class="lg1">` : '<b>Wellfort</b>'}${assets.welltectLogo ? `<img src="${attr(assets.welltectLogo)}" alt="welltect" class="lg2">` : ''}</div>
-  <div class="ph-r"><b>${esc(L.reportTitle)}</b>${pd.checkupDate ? `<span>${esc(L.checkupDate)}${esc(jpDate(pd.checkupDate))}</span>` : ''}</div>
+  <div class="logos">${welltectImg('lg-tect')}</div>
+  <div class="ph-r"><div class="ph-t"><b>${esc(L.reportTitle)}</b>${pd.checkupDate ? `<span>${esc(L.checkupDate)}${esc(jpDate(pd.checkupDate))}</span>` : ''}</div>${wellfortImg('lg-fort')}</div>
 </header>`;
   const page = (eyebrow: string, title: string, lead: EvidenceText | null, body: string, photo?: string, sub?: string) => `<section class="page">${header()}
-  <p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${sub ? `<p class="sub-l">${esc(sub)}</p>` : ''}${tx(lead) ? `<p class="lead">${tx(lead)}</p>` : ''}
-  ${photo ? `<div class="photo" style="background-image:url('${attr(photo)}')"></div>` : ''}
-  ${body}
+  ${photo ? `<div class="photo" style="background-image:url('${attr(photo)}')"></div>` : ''}<p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${sub ? `<p class="sub-l">${esc(sub)}</p>` : ''}${tx(lead) ? `<p class="lead">${tx(lead)}</p>` : ''}
+  <div class="flow-c">${body}</div>
 </section>`;
 
   const br = doc.brief ? prioritizeBrief(doc.brief) : undefined;
@@ -165,8 +167,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const heads = E && opt.first !== false && !TOC_SKIP.has(slot) ? subsOf(slot).filter((x): x is Sub & { heading: LineRef } => !!x.heading) : [];
     const toc = heads.length >= 2 ? `<div class="toc"><span class="toc-l">${esc(L.tocLabel)}</span><ol>${heads.map((x) => copyEl(x.key, x.heading, 'li')).join('')}</ol></div>` : '';
     return `<section class="page${opt.cls ? ` ${opt.cls}` : ''}" data-slot="${slot}">${header()}
-  <p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subLabel || names ? `<p class="sub-l">${esc(subLabel)}${subLabel && names ? '<span class="elh-sep"> \uFF5C </span>' : ''}${names}</p>` : ''}${toc}
-  ${opt.photo ? `<div class="photo" style="background-image:url('${attr(opt.photo)}')"></div>` : ''}
+  ${opt.photo ? `<div class="photo" style="background-image:url('${attr(opt.photo)}')"></div>` : ''}<p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1>${subLabel || names ? `<p class="sub-l">${esc(subLabel)}${subLabel && names ? '<span class="elh-sep"> \uFF5C </span>' : ''}${names}</p>` : ''}${toc}
   ${body}
 </section>`;
   };
@@ -205,18 +206,26 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   };
   /** 主たる掲載 (data-elk): 対応表の原文をこの欄に置き、流し込みからは外す (同じ文を 2 度出さない) */
   const placedHere = new Set<string>();
-  const slotCard = (title: string, slot: InfoSlot, cls = 'card') => {
+  // 2026-12-16 見出し適合ルール: 見本の内容依存の欄名 (「健康管理の記録」等) は Elith の小見出しと一致を確かめられないので出さず、
+  // 見出しは Elith の小見出し (無ければ章名) をそのまま使う (title = null)。
+  const slotCard = (title: string | null, slot: InfoSlot, cls = 'card') => {
     const pk = E ? pickInfoSlot(E, slot, sel) : null;
     if (!pk || pk.status !== 'filled') return hiddenSlot(slot, pk?.status);
+    let head = title === null ? '' : `<h3>${esc(title)}</h3>`;
     const inner = pk.subs.map((x) => {
       const refs = x.body.filter((r) => pk.refs.includes(r));
       refs.forEach((r) => placedHere.add(`${x.key}:${r.n}`));
       const rr = INFO_SLOT_RULES[slot].ref;
       const whole = !Array.isArray(rr) && rr?.paragraph === undefined && refs.length === x.body.length;
       if (whole && x.heading) placedHere.add(`${x.key}:${x.heading.n}`);
+      if (title === null && !head) {
+        // 小見出し 1 つを丸ごと置く欄はその小見出しを、章をまたいで置く欄は Elith の章名を見出しにする
+        if (pk.subs.length === 1 && whole && x.heading) { head = lineEl(x.key, x.heading, 'h3'); return refs.map((r) => (r.line.kind === 'p' ? lineEl(x.key, r, 'p') : bodyHtml(x.key, [r]))).join(''); }
+        head = `<h3 class="elsec">${esc(x.sectionName)}</h3>`;
+      }
       return `${whole && x.heading ? lineEl(x.key, x.heading, 'h4', 'bk') : ''}${refs.map((r) => (r.line.kind === 'p' ? lineEl(x.key, r, 'p') : bodyHtml(x.key, [r]))).join('')}`;
     }).join('');
-    return `<div class="${cls}" data-slotcard="${slot}"><h3>${esc(title)}</h3>${inner}</div>`;
+    return `<div class="${cls}" data-slotcard="${slot}">${head}${inner}</div>`;
   };
   const notPlaced = (key: string) => (r: LineRef) => !placedHere.has(`${key}:${r.n}`);
   /** 見本の承認済み定型のチェック項目 (どの利用者にも同じ) */
@@ -282,7 +291,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
       <div class="act-b">${ph ? '' : num}<h3>${tx(ac.title)}</h3>${para(ac.description)}${tx(ac.tracking) ? `<p class="track">${esc(L.tracking)}${tx(ac.tracking)}</p>` : ''}</div></div>`;
   }).join('');
   pages.push(`<section class="page cover" data-slot="cover">${bannerHtml}
-  <div class="cover-top"><div class="logos">${assets.wellfortLogo ? `<img src="${attr(assets.wellfortLogo)}" alt="Wellfort" class="lg1 big">` : '<b>Wellfort</b>'}${assets.welltectLogo ? `<img src="${attr(assets.welltectLogo)}" alt="welltect" class="lg2">` : ''}</div><span class="brandline">${esc(L.brandline)}</span></div>
+  <div class="cover-top"><div class="logos">${welltectImg('lg-tect big')}</div><div class="cover-tr"><span class="brandline">${esc(L.brandline)}</span>${wellfortImg('lg-fort')}</div></div>
   <h1 class="ttl">${esc(L.reportTitle)}</h1><p class="sub">${esc(L.poweredBy)}</p>
   <div class="who"><p class="name">${esc(nameDisp)}${esc(L.honorific)}</p><p class="sub2">${esc(L.subtitle)}</p></div>
   ${coverAge != null ? `<div class="band"><span class="band-l">${esc(L.wellnessAge)}</span><b>${esc(fmtNum(coverAge))}<small>${esc(L.years)}</small></b>
@@ -291,13 +300,16 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   ${E ? `<p class="acts-intro">${esc(APPROVED.coverIntro)}${sectionNames(E, 'cover') ? `<span class="elh-sep"> \uFF5C </span>${sectionNames(E, 'cover')}` : ''}</p>` : tx(m.actionsIntro) ? `<p class="acts-intro">${tx(m.actionsIntro)}</p>` : ''}
   <div class="acts${E ? ' abs' : ''}">${E ? absCards.join('') : actionCards}</div>` : ''}
   <p class="fine">${esc(NOTICES.cover)}</p>
-  <div class="cover-foot"><span>${esc(L.footer)}${doc.draft ? esc(L.footerDraft) : ''}</span><span data-cover-pageno>01</span></div>
+  <div class="cover-foot"><span></span><span data-cover-pageno>01</span></div>
 </section>`);
 
   // ── 2 食事アドバイス要約 ──
   if (E) {
     // 見本 p2: 導入 (= 受領 §1) ／ 見直したいこと (検査 JSON の基準範囲外) ／ 食材の選び方 3 枚・4 週間 4 枚 (= 受領 §2・§4 の再掲)
-    const lead = subsOf('diet').map((x) => `${x.heading ? lineEl(x.key, x.heading, 'h2') : ''}${paras(x, x.body)}`).join('');
+    // 導入は段落ごとの段にする (1 つの塊にすると 1 ページを超える原稿で、ほぼ白紙のページが挟まる = 2026-12-16 レビュー②)
+    const leadBlks: Blk[] = subsOf('diet').flatMap((x) => [
+      ...(x.heading ? [{ ...full(`<div class="elead">${lineEl(x.key, x.heading, 'h2')}</div>`), keepNext: true }] : []),
+      ...x.body.map((r) => full(`<div class="elead">${paras(x, [r])}</div>`))]);
     const outs = (br?.keyFindings ?? []).filter((k) => !k.supplementary).map((k) => F(k.factId)).filter((f): f is Fact => !!f);
     const focusCard = outs.length ? card(L.dietFocus, `<ul class="dots warn">${outs.map((f) => `<li>${esc(f.name)} ${esc(valueWithUnit(f))}${refLabel(f) ? `\uFF08${esc(refLabel(f))}\uFF09` : ''}</li>`).join('')}</ul><p class="muted">${esc(srcName(sourceKind(outs[0])))} ${esc(jpDate(outs[0].testDate))}</p>`) : '';
     const foodSub = subsOf('food')[0];
@@ -307,10 +319,11 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const wg = weekSub ? groupsByBracket(weekSub.body).groups.filter((g) => /\u9031/.test(g.h.line.display)) : [];
     const weekCards = wg.map((g, i) => { const r = g.body.find((x) => x.line.kind === 'p'); return `<div class="wk"><b>${esc(L.week)} ${i + 1}</b>${r ? copyEl(weekSub!.key, r, 'span', '', firstSentence(r.line.display)) : ''}</div>`; }).join('');
     epages('diet', L.dietEyebrow, L.dietTitle, [
-      full(`<div class="lead elead">${lead}</div>`),
+      ...leadBlks,
       full(`<div class="g2">${focusCard || infoCard(L.dietFocus, 'dietFocus', 'warn')}${infoCard(L.dietGood, 'dietGood', 'good')}</div>`),
-      ...(foodCards ? [full(`<h2>${esc(L.foodHead)}</h2><div class="g3">${foodCards}</div>`)] : []),
-      ...(weekCards ? [full(`<h2>${esc(L.monthPlan)}</h2><div class="g2 weeks">${weekCards}</div>`)] : []),
+      // 見出しは見本の欄名でなく、再掲した Elith の小見出し (2026-12-16 見出し適合ルール)
+      ...(foodCards ? [full(`${foodSub!.heading ? copyEl(foodSub!.key, foodSub!.heading, 'h2') : ''}<div class="g3">${foodCards}</div>`)] : []),
+      ...(weekCards ? [full(`${weekSub!.heading ? copyEl(weekSub!.key, weekSub!.heading, 'h2') : ''}<div class="g2 weeks">${weekCards}</div>`)] : []),
     ], { photo: p.diet, post: note(NOTICES.diet) });
   } else pages.push(page(L.dietEyebrow, L.dietTitle, m.diet.lead,
     `<div class="g2">${card(L.dietFocus, ul(m.diet.focus, 'warn'))}${card(L.dietGood, ul(m.diet.good, 'good'))}</div>
@@ -341,13 +354,14 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
       const x = pri.subs[0];
       x.body.forEach((r) => placedHere.add(`${x.key}:${r.n}`));
       if (x.heading) placedHere.add(`${x.key}:${x.heading.n}`);
-      priHtml = `<div class="note strong" data-slotcard="summaryPriority"><b>${esc(L.priority)}</b>${x.heading ? lineEl(x.key, x.heading, 'span', 'elh-in') : ''}${bodyHtml(x.key, x.body)}</div>`;
+      // 2026-12-16 見出し適合ルール: 見本の「今月の優先行動」は出さず Elith の小見出しを見出しに。ほかの小見出しと同じ 2 列のカード (強調の枠)
+      priHtml = `<div class="card pri" data-slotcard="summaryPriority">${x.heading ? lineEl(x.key, x.heading, 'h3') : ''}${bodyHtml(x.key, x.body)}</div>`;
     }
     const restS = ss.filter((x) => !(x.heading && placedHere.has(`${x.key}:${x.heading.n}`)));
     // 総評の小見出しは原稿の順のまま、優先行動の枠より前のものは前に・後のものは後に置く
     const priN = pri.status === 'filled' ? ((pri.subs[0].heading ?? pri.subs[0].body[0])?.n ?? Infinity) : Infinity;
     const firstN = (x: Sub) => (x.heading ?? x.body[0])?.n ?? 0;
-    epages('summary', L.summaryEyebrow, L.summaryTitle, [full(`<div class="g2">${keepC}${checkC}</div>`), ...restS.filter((x) => firstN(x) < priN).map((x) => half(subCard(x))), full(priHtml), ...restS.filter((x) => firstN(x) > priN).map((x) => half(subCard(x)))],
+    epages('summary', L.summaryEyebrow, L.summaryTitle, [full(`<div class="g2">${keepC}${checkC}</div>`), ...restS.filter((x) => firstN(x) < priN).map((x) => half(subCard(x), 'ss')), pri.status === 'filled' ? half(priHtml, 'ss') : full(priHtml), ...restS.filter((x) => firstN(x) > priN).map((x) => half(subCard(x), 'ss'))],
       { pre: tiles ? `<div class="tiles">${tiles}</div>` : '' });
   } else pages.push(page(L.summaryEyebrow, L.summaryTitle, m.summary.lead,
     `${tiles ? `<div class="tiles">${tiles}</div>` : ''}
@@ -552,10 +566,12 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
       const terms = x.body.filter((r) => r.line.kind === 'li');
       if (!terms.length) { blks.push(full(subCard(x))); continue; }
       blks.push({ ...full(h2(x)), keepNext: true });
+      let ord = 0;
       for (const r of x.body) {
         if (r.line.kind === 'li') {
-          const t = termLine(x.key, r, 'div', 'card ex', 'h3', 'p', '<span class="box r"></span>');
-          blks.push(t ? half(t) : full(bodyHtml(x.key, [r])));
+          // 2 列の読む順が分かるよう、原稿の順の通し番号を表示だけで添える (data-ord・文字は変えない) (2026-12-16 レビュー⑤)
+          const t = termLine(x.key, r, 'div', 'card ex', 'h3', 'p', '<span class="box r"></span>')?.replace('class="card ex"', `class="card ex" data-ord="${++ord}"`);
+          blks.push(t ? half(t, x.key) : full(bodyHtml(x.key, [r])));
         } else blks.push(full(paras(x, [r])));
       }
     }
@@ -619,10 +635,12 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     const others = hs.filter((x) => !['lifestyle', 'nutrients', 'medical_visit'].includes(x.key));
     const blksH: Blk[] = [
       // 見本 p16 の 2 枚のカード (欄名は見本どおり)。中身は対応表 (info-slots.ts) の小見出し
-      half(slotCard(L.hmRecords, 'hmRecords'), 'hm'), half(slotCard(L.hmNutrition, 'hmNutrition'), 'hm'),
+      half(slotCard(null, 'hmRecords'), 'hm'), half(slotCard(null, 'hmNutrition'), 'hm'),
       ...mgmt.filter((x) => !(x.heading && placedHere.has(`${x.key}:${x.heading.n}`))).map((x) => full(subCard(x))),
       ...nut.filter((x) => !x.body.every((r) => placedHere.has(`${x.key}:${r.n}`))).map((x) => full(subCard(x))),
-      ...(med.length ? [{ ...full(`<h2>${esc(L.hmLabActions)}</h2>`), keepNext: true }, ...med.map((x) => full(`<div class="rows"><div class="row">${x.heading ? lineEl(x.key, x.heading, 'b', 'teal') : '<b class="teal"></b>'}<span>${paras(x, x.body)}</span></div></div>`))] : []),
+      // 見本の「検査値と対応する行動」は内容依存の欄名 (中身は Elith「医療受診の目安」) なので出さず、Elith の章名を見出しにする。
+      // 4 項目は気になる数値・結果のポイントと同じ 2 列のカード (番号は Elith の小見出しのまま・原稿順) (2026-12-16 レビュー⑤⑥)
+      ...(med.length ? [{ ...full(`<h2 class="elsec">${esc(med[0].sectionName)}</h2>`), keepNext: true }, ...med.map((x) => (x.heading ? half(subCard(x), 'mv') : full(paras(x, x.body))))] : []),
       ...others.map((x) => full(subCard(x))),
     ];
     const lastBlood = doc.facts.filter((f) => sourceKind(f) === 'BloodTestData' && f.testDate).map((f) => f.testDate!).sort().pop() ?? null;
@@ -719,7 +737,6 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
     }).join('')}</ol>`, undefined, L.subRefs));
   }
 
-  const footer = `${L.footer}${doc.draft ? L.footerDraft : ''}`;
   // 中身の無い情報カードだけが入っていた並び (2 列・段) は器ごと外す (空いた隙間を残さない)
   let body = pages.join('\n')
     .replace(/<div class="g2[^"]*">((?:<!--unfilled:[^>]*-->)+)<\/div>/g, '$1')
@@ -727,7 +744,7 @@ export function renderReportV2(doc: ReportV2Document, assets: RenderAssets = {})
   // 重要文の強調 (emphasis.ts の位置表だけ・文字は変えない)
   if (E) body = applyEmphasis(body, resolveEmphasis(E, sel).targets).html;
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${esc(L.reportTitle)}</title>
-<style>${fontFaces((assets.fontBase ?? '').replace(/\/$/, ''))}${CSS.replace('__FOOTER__', footer.replace(/["\\]/g, ''))}${CHART_CSS}</style></head><body>${body}<script>${FIT_JS}</script></body></html>`;
+<style>${fontFaces((assets.fontBase ?? '').replace(/\/$/, ''))}${CSS}${CHART_CSS}</style></head><body>${body}<script>${FIT_JS}</script></body></html>`;
 }
 
 
@@ -771,7 +788,6 @@ Promise.all(need.map(function(n){return f.load(n,'\\u3042\\u4e9c\\u6f22A1');})).
 
 const CSS = `
 @page { size: A4; margin: 14mm 12mm 14mm; background: #f5f3ee;
-  @bottom-left { content: "__FOOTER__"; font-family: ${SANS}; font-size: 7.5pt; color: #8a8f8f; }
   @bottom-right { content: counter(page, decimal-leading-zero) " / " counter(pages, decimal-leading-zero); font-family: ${SANS}; font-size: 7.5pt; color: #8a8f8f; } }
 @page :first { margin: 0; }
 @media screen { .page.cover { height: auto; padding-bottom: 18mm; } }
@@ -782,14 +798,15 @@ body { margin: 0; background: #f5f3ee; color: #1d2b33; font-family: ${SANS}; fon
 h1, h2, .ttl, .big { font-family: ${SERIF}; color: #12303d; }
 h1 { font-size: 21pt; margin: 2mm 0 1mm; } h2 { font-size: 13pt; margin: 4.5mm 0 2.5mm; } h3 { font-size: 10.5pt; margin: 0 0 2mm; padding-bottom: 2mm; border-bottom: 1px solid #e6e3dc; }
 .ph { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid #ddd8ce; padding-bottom: 3mm; margin-bottom: 5mm; }
-.ph-r { text-align: right; } .ph-r b { display: block; font-size: 10.5pt; } .ph-r span { font-size: 7.5pt; color: #7d8585; }
-.logos { display: flex; align-items: flex-end; gap: 6mm; } .lg1 { height: 13mm; } .lg1.big { height: 16mm; } .lg2 { height: 7mm; }
+.ph-r b { display: block; font-size: 10.5pt; } .ph-r span { font-size: 7.5pt; color: #7d8585; }
+.logos { display: flex; align-items: flex-end; } .lg-tect { height: 14mm; width: auto; display: block; } .lg-fort { height: 8mm; width: auto; display: block; flex: none; } .lg-text { font-size: 14pt; color: #12303d; } .lg-text.sm { font-size: 8pt; color: #7d8585; }
+.ph-r { display: flex; align-items: flex-end; gap: 4mm; } .ph-t { text-align: right; }
 .eyebrow { color: #a8835a; letter-spacing: .12em; font-size: 7.5pt; font-weight: 700; margin: 4mm 0 0; }
 .sub-l { color: #7d8585; font-size: 8.5pt; margin: 0 0 4mm; }
 .toc { display: flex; gap: 2.5mm; align-items: baseline; margin: -2mm 0 4mm; padding: 1.8mm 3mm; border-left: 2px solid #2a7c80; background: #f3f8f8; font-size: 8.5pt; line-height: 1.6; } .toc-l { flex: none; color: #2a7c80; font-weight: 700; } .toc ol { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: .5mm 4mm; } .toc li { color: #3c4646; } .page.fit3 .toc { margin-bottom: 2mm; padding-top: 1mm; padding-bottom: 1mm; }
 .page.fit1 .ph { margin-bottom: 3mm; } .page.fit1 h2 { margin: 3mm 0 1.5mm; } .page.fit1 .note { margin: 2mm 0; padding: 2mm 3mm; }
 .page.fit1 .card { padding-top: 2.5mm; padding-bottom: 2.5mm; } .page.fit1 .g2, .page.fit1 .g3, .page.fit1 .g4 { gap: 2.5mm; } .page.fit1 .sub-l { margin-bottom: 2.5mm; }
-.page.fit2 { line-height: 1.55; } .page.fit2 .photo { height: 20mm; margin-bottom: 2.5mm; } .page.fit2 h3 { margin-bottom: 1.2mm; padding-bottom: 1.2mm; } .page.fit2 .eyebrow { margin-top: 2mm; }
+.page.fit2 { line-height: 1.55; } .page.fit2 .photo { width: 18mm; height: 12mm; } .page.fit2 h3 { margin-bottom: 1.2mm; padding-bottom: 1.2mm; } .page.fit2 .eyebrow { margin-top: 2mm; }
 .lead { color: #33434a; margin: -1mm 0 4mm; font-size: 9.5pt; }
 .card { background: #fff; border: 1px solid #e3dfd6; border-radius: 12px; padding: 4mm 4.5mm; break-inside: avoid; }
 .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3.5mm; margin-bottom: 3.5mm; } .g3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 3mm; }
@@ -802,11 +819,12 @@ mark.em { background: #dcefee; color: inherit; font-weight: 700; padding: .06em 
 mark.em.em-g { background: #f7edd3; box-shadow: inset 2px 0 0 #c49a4a, .22em 0 0 #f7edd3; border-radius: 0 3px 3px 0; padding-left: .45em; }
 .note.warm { background: #fbf4ea; border-left-color: #a8835a; } .note.strong { font-size: 9.5pt; color: #1d2b33; }
 .muted { color: #7d8585; font-size: 8.5pt; } .fine { color: #7d8585; font-size: 7.5pt; margin-top: 4mm; }
-.photo { height: 26mm; border-radius: 10px; background-size: cover; background-position: center; margin: 0 0 4mm 40%; }
+/* 写真はアクセント (2026-12-16 Wellfort レビュー①): 題の右に小さく・元画像 (3:2) の縦横比のまま */
+.photo { float: right; width: 21mm; height: 14mm; border-radius: 6px; background-size: cover; background-position: center; margin: 1mm 0 1mm 4mm; } .flow, .flow-c, .toc { clear: both; }
 .cover-top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid #ddd8ce; padding-bottom: 2mm; }
-.brandline { color: #2a7c80; letter-spacing: .1em; font-size: 7.5pt; font-weight: 700; margin-top: 5mm; }
+.brandline { color: #2a7c80; letter-spacing: .1em; font-size: 7.5pt; font-weight: 700; margin-top: 2mm; }
 .page.cover { position: relative; height: 296.5mm; padding: 4mm 11mm 0; }
-.cover .lg1.big { height: 14.5mm; } .cover .lg2 { height: 6mm; }
+.cover .lg-tect.big { height: 18mm; } .cover-tr { display: flex; flex-direction: column; align-items: flex-end; gap: 2mm; } .cover-tr .lg-fort { height: 9mm; }
 .ttl { font-size: 18pt; line-height: 1.3; margin: 2.2mm 0 0; } .sub { color: #2a7c80; font-size: 7pt; margin: .3mm 0 0; letter-spacing: .05em; }
 .who { margin-top: 3mm; padding-bottom: 3.5mm; border-bottom: 1px solid #ddd8ce; }
 .name { font-weight: 700; font-size: 10.5pt; margin: 0; line-height: 1.4; } .sub2 { color: #7d8585; font-size: 7.5pt; margin: .5mm 0 0; }
@@ -817,7 +835,7 @@ mark.em.em-g { background: #f7edd3; box-shadow: inset 2px 0 0 #c49a4a, .22em 0 0
 .acts-intro { font-size: 8.5pt; color: #33434a; line-height: 1.55; margin: 0 0 3.5mm; }
 .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 4.2mm 4mm; }
 .act { position: relative; display: flex; background: #fff; border: 1px solid #e3dfd6; border-radius: 12px; overflow: hidden; min-height: 39.5mm; break-inside: avoid; } .act.wide { grid-column: 1 / -1; }
-.act-photo { position: relative; width: 25mm; background-size: cover; background-position: center; flex: none; } .act.wide .act-photo { width: 46mm; }
+.act-photo { position: relative; width: 18mm; height: 12mm; margin: 4mm 0 0 4mm; border-radius: 6px; background-size: cover; background-position: center; flex: none; } .act-photo .num { left: -1.6mm; top: -1.6mm; width: 6.5mm; height: 6.5mm; }
 .act-b { padding: 4mm 4mm 3.5mm; position: relative; flex: 1; } .act-b h3 { border: 0; padding: 0; margin: 0 0 1.6mm; font-size: 10.5pt; line-height: 1.4; } .act-b p { margin: 0 0 1.6mm; font-size: 8pt; line-height: 1.55; }
 .num { position: absolute; left: 2.5mm; top: 4mm; width: 8mm; height: 8mm; border-radius: 50%; background: #2a7c80; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 7pt; font-family: ${SERIF}; box-shadow: 0 0 0 1.2px #fff; }
 .act.nophoto .num { left: 4mm; top: 4mm; } .act.nophoto .act-b h3 { margin-left: 10mm; }
@@ -862,6 +880,9 @@ span.track { height: 5mm; background: #e4ecea; border-radius: 6px; overflow: hid
 .strips { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm; margin-bottom: 2mm; } .strip { background: #fff; border-left: 3px solid #2a7c80; padding: 2.2mm 3.5mm; } .strip b { display: block; }
 .ex { position: relative; padding: 2.2mm 3.2mm; } .ex p { font-size: 8pt; line-height: 1.5; margin: 0; } .ex h3 { border: 0; margin-bottom: .8mm; padding-bottom: 0; font-size: 9.5pt; }
 .box { display: inline-block; width: 3.6mm; height: 3.6mm; border: 1px solid #9aa3a3; border-radius: 2px; vertical-align: middle; } .box.r { position: absolute; right: 4mm; top: 4mm; }
+.ex[data-ord] h3::before { content: attr(data-ord); display: inline-flex; align-items: center; justify-content: center; width: 4.6mm; height: 4.6mm; margin-right: 1.6mm; border-radius: 50%; background: #2a7c80; color: #fff; font-size: 6.8pt; font-weight: 700; vertical-align: .2mm; }
+.card.pri { border-color: #2a7c80; box-shadow: inset 3px 0 0 #2a7c80; background: #f3f8f8; }
+h2.elsec { font-size: 13pt; } h3.elsec { font-size: 10.5pt; }
 .checks .ck { background: #fff; border: 1px solid #e3dfd6; border-radius: 8px; padding: 2.5mm 3mm; } .ck .box { margin-right: 2mm; }
 table.check { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
 table.check th { background: #12303d; color: #fff; padding: 2.5mm; font-size: 8.5pt; } table.check td { border-bottom: 1px solid #ece9e2; padding: 2.5mm; text-align: center; } table.check td:first-child { text-align: left; }
@@ -875,7 +896,7 @@ thead { display: table-header-group; } tr { break-inside: avoid; }
 .mi b { display: block; } .mi p { margin: .5mm 0 0; font-size: 8pt; line-height: 1.5; } .menus-cat { margin: 2mm 0 1mm; }
 .rows .row > span p { margin: 0; } .w4 b { display: block; color: #12303d; }
 .refs .ri { padding: 2mm 0; border-bottom: 1px solid #e3dfd6; break-inside: avoid; } .refs .ri p { margin: 0; } .refs .ri .ru { font-size: 7.5pt; color: #2a6f73; overflow-wrap: anywhere; } .refs .ri a.eu { color: #2a6f73; text-decoration: none; }
-.elead { margin: 0 0 3mm; } .elead h2 { margin-top: 0; } .elead p { margin: 0 0 1.6mm; }
+.elead { margin: 0; } .elead h2 { margin-top: 0; } .elead p { margin: 0 0 1.6mm; } .flow > .blk:has(> .elead) + .blk:not(:has(> .elead)) { margin-top: 1.4mm; }
 .rows .row:has(> b.teal:first-child) span p { margin: 0 0 1mm; } .rows .row > b.teal { font-size: 9pt; }
 .weeks .wk span { display: block; font-size: 8.3pt; } .note.strong b span { font-weight: 700; } .note.strong p { margin: 1mm 0 0; }
 .flow > .blk + .blk, .flow > .g2 + .blk { margin-top: 3mm; } .flow > .g2 { margin-bottom: 3mm; }

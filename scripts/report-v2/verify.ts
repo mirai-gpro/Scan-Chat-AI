@@ -169,7 +169,7 @@ async function main() {
       const html = rOk.html!;
       ok(/@page :first \{ margin: 0; \}/.test(html), '㉑ 表紙だけページ余白 0 (ブラウザ印刷の日付・題名ヘッダーを出さない)');
       ok(/class="cover-foot"/.test(html) && /data-cover-pageno/.test(html), '㉑ 表紙のフッター (Welltect・ページ番号) は紙面の中に置く');
-      ok(/@bottom-left \{ content:/.test(html) && /counter\(pages/.test(html), '㉑ 2 ページ目以降は従来のフッター (Welltect・NN / NN)');
+      ok(!/@bottom-left/.test(html) && /@bottom-right \{ content: counter\(page/.test(html) && /counter\(pages/.test(html), '㉑ 2 ページ目以降のフッターはページ番号 (NN / NN) だけ (2026-12-16 Wellfort レビュー④: 文言は出さない)');
       for (const nm of ['Tect', 'Tect様', 'Tect様様', 'Tect 様']) {
         const d2 = structuredClone(rOk.document!); d2.patientDisplay.name = nm;
         const h2 = renderReportV2(d2, {});
@@ -398,7 +398,7 @@ async function main() {
     ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1])), '⑩ 結果のポイント → AI予測 → 遺伝子 → 数値と行動 の順');
     ok(html.includes('2024/12/22'), '⑩ 推移の日付に年を出す');
     ok(html.includes('href="https://www.mhlw.go.jp/"') && visible.includes('https://www.mhlw.go.jp/'), '⑩ 参考資料は資料名と URL を読める形で出し、HTML ではリンクにする');
-    ok(html.includes('（試作版・医学的内容確認前）'), '⑩ 未承認はフッタに試作版を明示');
+    ok(!html.includes('（試作版・医学的内容確認前）'), '⑩ フッターに試作版の文言を出さない (2026-12-16 Wellfort レビュー④・未承認は公開しないことで担保)');
     ok(!/checked|✓/.test(html), '⑩ チェック欄は空欄 (実施を捏造しない)');
     const shown = [...html.matchAll(/<span class="bv">([\d.]+)%<\/span>/g)].map((m) => Number(m[1]));
     ok(shown.length === 5 && shown.every((n) => ai.some((f) => f.value === n)), '⑩ AI 予測の表示値は事実と一致 (上位 5)');

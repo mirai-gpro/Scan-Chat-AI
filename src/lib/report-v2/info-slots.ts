@@ -96,3 +96,31 @@ export function pickInfoSlot(E: ElithPlan, slot: InfoSlot, sel: ElithSelection |
   if (bad) return bad;
   return { status: 'filled', subs: picks.flatMap((p) => p.subs), refs: picks.flatMap((p) => p.refs), items: picks.flatMap((p) => p.items) };
 }
+
+/**
+ * 【2026-12-16 正式仕様改訂・見出し適合ルール】見本の見出しの種類 (設計差分報告 §11)。
+ * - `elith`  : Elith の章名・小見出し (そのまま出す)
+ * - `structural`: 構造・案内の見出し (章題・チェック欄・持参するもの等。どの利用者にも同じ)
+ * - `content`: 見本の**内容依存の見出し**。その見出しに十分一致する原稿があるときだけ出す。
+ *   一致を機械で決めない (語の一致で拾わない) ので、出してよいのは
+ *   `select` = LLM がその見出しに合う Elith の文を選んだときだけ / `facts` = 検査値の事実で埋まるときだけ / `never` = Elith 配置の紙面では出さない
+ *   (中身の Elith 原文は、その章・小見出しの文脈のまま全文載る)。
+ */
+export const CONTENT_HEADINGS: Record<string, { label: string; show: 'select' | 'facts' | 'never'; note: string }> = {
+  dietFocus: { label: 'dietFocus', show: 'facts', note: '基準範囲外の検査値 (事実) があるときだけ。無ければ LLM 選択 dietFocus' },
+  dietGood: { label: 'dietGood', show: 'select', note: 'LLM 選択 dietGood' },
+  strengths: { label: 'strengths', show: 'select', note: 'LLM 選択 summaryKeep' },
+  improvements: { label: 'improvements', show: 'select', note: 'LLM 選択 summaryCheck' },
+  foodHave: { label: 'foodHave', show: 'select', note: 'LLM 選択 foodHave' },
+  foodTry: { label: 'foodTry', show: 'select', note: 'LLM 選択 foodTry' },
+  exGood: { label: 'exGood', show: 'select', note: 'LLM 選択 exGood' },
+  exImprove: { label: 'exImprove', show: 'select', note: 'LLM 選択 exImprove' },
+  sleepKeep: { label: 'sleepKeep', show: 'select', note: 'LLM 選択 sleepKeep' },
+  sleepImprove: { label: 'sleepImprove', show: 'select', note: 'LLM 選択 sleepImprove' },
+  priority: { label: 'priority', show: 'never', note: '総評「これからの進め方」の小見出しをそのまま見出しにする' },
+  hmRecords: { label: 'hmRecords', show: 'never', note: '生活習慣「健康管理習慣」の小見出しをそのまま見出しにする' },
+  hmNutrition: { label: 'hmNutrition', show: 'never', note: '「必要とする栄養素」の章名を見出しにする' },
+  hmLabActions: { label: 'hmLabActions', show: 'never', note: '「医療受診の目安」の章名を見出しにする (中身は受診の目安で検査値ごとの行動ではない)' },
+  foodHead: { label: 'foodHead', show: 'never', note: '再掲した Elith の小見出し (例「2. 食材の選び方」) を見出しにする' },
+  monthPlan: { label: 'monthPlan', show: 'never', note: '再掲した Elith の小見出し (例「4. 1か月の食事改善プラン」) を見出しにする' },
+};
