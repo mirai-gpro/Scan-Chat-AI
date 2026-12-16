@@ -15,13 +15,14 @@ import { join, resolve } from 'node:path';
 import { runReportV2 } from '../../src/lib/report-v2/pipeline';
 import { buildSyntheticFiles, MemorySource, SYN_UID, type SyntheticFile } from '../../src/lib/report-v2/synthetic-fixture';
 import { APPROVED } from '../../src/lib/report-v2/approved-fixed';
-import { INFO_SLOT_RULES, pickInfoSlot } from '../../src/lib/report-v2/info-slots';
+import { CONTENT_HEADINGS, INFO_SLOT_RULES, pickInfoSlot } from '../../src/lib/report-v2/info-slots';
+import { L } from '../../src/lib/report-v2/labels';
 import { checkElithFullText, elithLines, extractElithSource, fullTextCheckMarkdown, removedOnlyMarkers, type ElithSource } from '../../src/lib/report-v2/elith-fulltext';
 import { checkElithPlacement, planElithLayout } from '../../src/lib/report-v2/elith-layout';
 import { stubTransport } from './stub-llm';
 import { applyEmphasis, resolveEmphasis } from '../../src/lib/report-v2/emphasis';
 import { LIMITS, SELECT_SLOTS, sentenceCatalog, usableSelection, validateSelection, coverGroups, findingCards } from '../../src/lib/report-v2/elith-select';
-import { renderReportV2 } from '../../src/lib/report-v2/render';
+import { renderReportV2, type RenderAssets } from '../../src/lib/report-v2/render';
 
 const PINS = { HealthCheckupData: '2025_12_25', HealthAgeData: '2025_12_25', Other: '2026_09_02', GeneticTestResultData: '2026_10_05', LifestyleQuestionnaireData: '2026_10_05' } as const;
 let pass = 0; const fails: string[] = [];
@@ -103,9 +104,17 @@ const EXPECT_SLOT: Record<string, [string, RegExp, string][]> = {
 };
 
 
+/** PDF を作るときだけ、組版の確認用に公式ロゴと無地の写真 (3:2・文字なし) を入れる (紙面の文章には影響しない) */
+let previewAssets: RenderAssets | undefined;
+function makePreviewAssets(): RenderAssets {
+  const png = (f: string) => `data:image/png;base64,${readFileSync(join('public', f)).toString('base64')}`;
+  const ph = (c1: string, c2: string) => `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024"><defs><linearGradient id="g" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="1536" height="1024" fill="url(#g)"/><circle cx="1100" cy="380" r="220" fill="#ffffff" opacity=".35"/></svg>`).toString('base64')}`;
+  return { wellfortLogo: png('wellfort_logo.png'), welltectLogo: png('welltect_logo.png'),
+    photos: { diet: ph('#c9d8b6', '#7fa36b'), food: ph('#e8d3b0', '#b9895a'), exercise: ph('#b8d4de', '#5d93a8'), sleep: ph('#c9c6e0', '#6f6aa3'), alcohol: ph('#e2c4c4', '#a86b6b'), checkup: ph('#cfe3e1', '#4f9a94') } };
+}
 async function buildHtml(files: SyntheticFile[]) {
   const r = await runReportV2(new MemorySource(files), { uid: SYN_UID, mode: 'reproduce', generation: '2026_11_29', pins: PINS as never, displayName: 'テスト', synthetic: true,
-    now: () => new Date('2026-12-09T00:00:00Z'), llm: stubTransport('ok') });
+    now: () => new Date('2026-12-09T00:00:00Z'), llm: stubTransport('ok'), assets: previewAssets });
   return r;
 }
 const srcOf = (files: SyntheticFile[]): ElithSource => extractElithSource(files.find((x) => x.relativeKey === 'date/2026_11_29/report_text.json')!.json);
@@ -114,6 +123,7 @@ async function main() {
   const pdfIdx = process.argv.indexOf('--pdf');
   const outDir = pdfIdx > 0 ? resolve(process.argv[pdfIdx + 1] ?? mkdtempSync(join(tmpdir(), 'rv2-fulltext-'))) : null;
   if (outDir && outDir.startsWith(process.cwd())) throw new Error('出力先はリポジトリの外にしてください');
+  if (outDir) previewAssets = makePreviewAssets();
 
   // ① 記号の扱い (取ってよいのは記号だけ)
   ok(elithLines('### 見出し')[0].display === '見出し' && elithLines('- **強調**と本文')[0].display === '強調と本文', '① 見出し・箇条書き・強調の記号だけを取る');
@@ -135,6 +145,18 @@ async function main() {
       const tocs = [...r.html.matchAll(/<section class="page[^"]*" data-slot="([^"]+)">[\s\S]*?<div class="toc">[\s\S]*?<ol>([\s\S]*?)<\/ol>/g)];
       ok(tocs.length > 0 && tocs.every((t) => t[1] !== 'menus' && t[1] !== 'refs' && [...t[2].matchAll(/<li([^>]*)>/g)].length >= 2 && [...t[2].matchAll(/<li([^>]*)>/g)].every((li) => /data-elc="/.test(li[1]))), `② ${name}: 章の内容の一覧は Elith の小見出しの再掲だけ (${tocs.length} 章)`);
       ok(new Set(tocs.map((t) => t[1])).size === tocs.length, `② ${name}: 内容の一覧は 1 章に 1 つ`); }
+    { // ⑥ 見出し適合ルール (2026-12-16): 見本の内容依存の見出しは、中身 (LLM が選んだ Elith の文・検査値の事実) があるときだけ。never は出さない
+      const bad: string[] = [];
+      for (const [k, h] of Object.entries(CONTENT_HEADINGS)) {
+        const label = (L as Record<string, string>)[h.label]; const e = label.replace(/&/g, '&amp;');
+        const at = [...r.html.matchAll(new RegExp(`>${e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}<`, 'g'))];
+        if (h.show === 'never' && at.length) bad.push(`${k}:never`);
+        for (const m of at) { const tail = r.html.slice(m.index!, m.index! + 4000); const body = tail.slice(0, tail.indexOf('</div>')); if (!/data-el[ck]="|<li>/.test(body)) bad.push(`${k}:empty`); }
+      }
+      ok(bad.length === 0, `⑥ ${name}: 見本の内容依存の見出しは対応する中身があるときだけ (${bad.join(',') || '違反なし'})`);
+      ok(!/<h2>[^<]*<\/h2>\s*(?:<\/div>)?\s*(?:<div class="blk[^"]*">)?\s*<\/div>/.test(r.html) && !/<div class="card"><h3>[^<]*<\/h3><\/div>/.test(r.html), `⑥ ${name}: 見出しだけの空カード・空の見出しを残さない`);
+      ok(!r.html.includes('\u8a66\u4f5c\u7248\u30fb\u533b\u5b66\u7684\u5185\u5bb9\u78ba\u8a8d\u524d') && !r.html.includes('__FOOTER__') && !/@bottom-left/.test(r.html) && /@bottom-right/.test(r.html), `④ ${name}: フッターの文言を出さず、ページ番号は残す`);
+    }
     const c = checkElithFullText(src, r.html);
     ok(c.ok, `② ${name}: 全文掲載 ${c.totals.shown}/${c.totals.textLines} 行・欠落 ${c.totals.missing}・改変 ${c.totals.altered}・URL ${c.totals.urlsShown}/${c.totals.urlsExpected}・未表示キー ${c.undisplayedKeys.join(',') || 'なし'}`);
     const pl = checkElithPlacement(src.sections, r.html);
@@ -162,7 +184,7 @@ async function main() {
       const f = seg('findings');
       ok(/class="badge"/.test(f) && /class="fv"/.test(f), '② 見本 p6: 基準外の検査値がある系統のカードに「確認」バッジと値の行が出る');
       ok(/class="next"/.test(f), '② 見本 p6: 医療受診の目安が名指しした項目のカードに次の行動の枠が出る');
-      ok(/class="note strong"/.test(seg('summary')), '② 見本 p3: 総評の最後の小見出しを強調の枠に置く');
+      ok(/class="card pri" data-slotcard="summaryPriority"><h3 data-elk="summary"/.test(seg('summary')), '② 見本 p3: 総評の最後の小見出しを強調の枠に置き、見出しは Elith の小見出しそのまま (2026-12-16)');
       ok(/class="card[^"]*"/.test(seg('diet')) && /class="[^"]*\bweeks\b/.test(seg('diet')) && /class="[^"]*\bg3\b/.test(seg('diet')), '② 見本 p2: 見直したいこと・食材・1か月の要素が残る');
       ok(/class="[^"]*\bw4\b/.test(seg('fourweek')) && /class="[^"]*\bchecks\b/.test(seg('fourweek')), '② 見本 p11: 週のカードとチェック欄が残る');
       ok(/class="[^"]*\bstrips\b/.test(seg('exercise')), '② 見本 p12: 運動種目の帯が残る');
@@ -191,7 +213,7 @@ async function main() {
         }
         ok(!/match:|RegExp|\.test\(/.test(readFileSync('src/lib/report-v2/info-slots.ts', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), '② 最終仕上げ: 情報表示欄の対応は語の一致で文を拾わない (見出しの表と LLM の文番号だけ)');
         const ss = seg('summary');
-        ok(ss.includes('<h3>\u3067\u304d\u3066\u3044\u308b\u3053\u3068 \u2014 \u7d99\u7d9a</h3>') && ss.includes('<h3>\u6539\u5584\u30fb\u78ba\u8a8d\u304c\u5fc5\u8981</h3>') && /data-slotcard="summaryPriority"><b>\u4eca\u6708\u306e\u512a\u5148\u884c\u52d5\uff1a<\/b>/.test(ss), '② 見本 p3: 「できていること — 継続」「改善・確認が必要」「今月の優先行動」の枠');
+        ok(ss.includes('<h3>\u3067\u304d\u3066\u3044\u308b\u3053\u3068 \u2014 \u7d99\u7d9a</h3>') && ss.includes('<h3>\u6539\u5584\u30fb\u78ba\u8a8d\u304c\u5fc5\u8981</h3>') && !ss.includes('\u4eca\u6708\u306e\u512a\u5148\u884c\u52d5'), '② 見本 p3: 「できていること — 継続」「改善・確認が必要」の枠・「今月の優先行動」の欄名は出さない (2026-12-16)');
         // 2026-12-10 発注者指摘: 小見出しを丸ごと入れると枠の名前と中身が合わない → 2 枠は総評の文を LLM が選んで再掲
         const keepPk = pickInfoSlot(P, 'summaryKeep', sel), chkPk = pickInfoSlot(P, 'summaryCheck', sel);
         ok(keepPk.status === 'filled' && chkPk.status === 'filled' && [...keepPk.items, ...chkPk.items].every((it) => it.key === 'summary' && it.text !== undefined), '② 結果のポイント: 2 枠は総評の文だけを文単位で再掲 (別の章の番号は照合で捨てる)');
@@ -203,8 +225,10 @@ async function main() {
         const fh = pickInfoSlot(P, 'foodHave', sel).status === 'filled', ft = pickInfoSlot(P, 'foodTry', sel).status === 'filled';
         ok(fd.includes('<h3>\u554f\u8a3a\u3067\u3067\u304d\u3066\u3044\u308b\u3053\u3068</h3>') === fh && fd.includes('<h3>\u6539\u5584\u5019\u88dc</h3>') === ft, '② 見本 p8: 「問診でできていること」「改善候補」は中身があるときだけ枠を出す');
         ok(!/<div class="g2[^"]*">(?:<!--unfilled:[^>]*-->)+<\/div>/.test(r.html) && !/<div class="g2[^"]*"><\/div>/.test(r.html), '② 強調・空欄: 中身の無いカードだけの並びは器ごと外す (空いた隙間を残さない)');
-        const hm = seg('health');
-        ok(/data-slotcard="hmRecords"><h3>\u5065\u5eb7\u7ba1\u7406\u306e\u8a18\u9332<\/h3>[\s\S]*?data-elk="lifestyle"/.test(hm) && /data-slotcard="hmNutrition"><h3>\u6804\u990a\u30fb\u6c34\u5206\u306e\u78ba\u8a8d<\/h3>[\s\S]*?data-elk="nutrients"/.test(hm), '② 見本 p16: 「健康管理の記録」「栄養・水分の確認」の枠に受領の健康管理習慣・栄養素の原文');
+        const hm = seg("health");
+        ok(/data-slotcard="hmRecords"><h3 data-elk="lifestyle"[^>]*>[^<]*\u5065\u5eb7\u7ba1\u7406\u7fd2\u6163<\/h3>[\s\S]*?data-elk="lifestyle"/.test(hm) && /data-slotcard="hmNutrition"><h3 class="elsec">[^<]+<\/h3>[\s\S]*?data-elk="nutrients"/.test(hm)
+          && !hm.includes(L.hmRecords) && !hm.includes(L.hmNutrition) && !hm.includes(L.hmLabActions), '② 見本 p16 (2026-12-16): 健康管理習慣・栄養素の枠の見出しは Elith の小見出し・章名 (見本の欄名「健康管理の記録」等は出さない)');
+        ok((r.html.match(/<div class="g2"><div class="card"><h3 data-elk="medical_visit"/g) ?? []).length >= 1, '⑤ 医療受診の目安の小見出しは結果のポイントと同じ 2 列のカード');
       }
       ok(!/<h3>(すでに良い習慣|既にできていること|改善したいこと|継続したい習慣|確認・改善したい習慣)<\/h3><div class="lines">/.test(r.html), '② 追加指示: 情報表示欄を記入欄 (罫線) にしない');
       const sheets = [...r.html.matchAll(/<table class="check">([\s\S]*?)<\/table>/g)].map((x) => x[1]);
