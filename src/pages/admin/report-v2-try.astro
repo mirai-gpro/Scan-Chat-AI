@@ -1,0 +1,52 @@
+---
+/**
+ * admin: Elith 受領 JSON を上げて、本番と同じ処理で AI疾病予防報告書 V2 を 1 回作る (2026-12-16 発注者指示)。
+ * 処理は `/api/admin/report-v2/try`。**保存しない** (S3・DB・Git に置かない)。結果の紙面はそのまま表示される。
+ */
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { notFoundForNonAdmin } from '../../lib/admin-auth';
+import { resolveViewer } from '../../lib/viewer';
+import { noStore } from '../../lib/http-cache';
+
+export const prerender = false;
+noStore(Astro.response);
+const viewer = await resolveViewer(Astro);
+if (!viewer.isAdmin) return notFoundForNonAdmin();
+const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+---
+
+<BaseLayout title="AI疾病予防報告書 試作 | Scan-Chat AI" width="app">
+  <main class="px-5 py-6 max-w-2xl">
+    <h1 class="text-xl font-bold text-slate-900">AI疾病予防報告書 の試作 (JSON から)</h1>
+    <p class="mt-2 text-slate-700">Elith の受領 JSON を選んで「作成する」を押すと、本番と同じ処理で報告書を作って表示します。
+      どこにも保存しません。写真の生成があるので、表示まで数分かかります (画面はそのまま待ってください)。</p>
+    <form class="card mt-5 space-y-4" method="post" action="/api/admin/report-v2/try" enctype="multipart/form-data" id="try-form">
+      <label class="block">
+        <span class="font-semibold text-slate-900">report_text.json (必須)</span>
+        <input class="mt-1 block" type="file" name="report_text" accept=".json,application/json" required />
+      </label>
+      <label class="block">
+        <span class="font-semibold text-slate-900">blood_test.json (あれば)</span>
+        <input class="mt-1 block" type="file" name="blood_test" accept=".json,application/json" />
+      </label>
+      <label class="block">
+        <span class="font-semibold text-slate-900">受領日</span>
+        <input class="mt-1 block border border-navy-400 rounded px-2 py-1" type="date" name="received" value={today} required />
+      </label>
+      <label class="block">
+        <span class="font-semibold text-slate-900">宛名 (表示のみ)</span>
+        <input class="mt-1 block border border-navy-400 rounded px-2 py-1" type="text" name="name" value="（お名前）" maxlength="40" />
+      </label>
+      <button class="btn-pair btn-data" type="submit" id="try-submit">作成する</button>
+      <p id="try-wait" class="text-slate-700" hidden>作成中です。数分かかります。このままお待ちください。</p>
+    </form>
+  </main>
+  <script>
+    const f = document.getElementById('try-form');
+    f?.addEventListener('submit', () => {
+      const b = document.getElementById('try-submit') as HTMLButtonElement | null;
+      if (b) b.disabled = true;
+      document.getElementById('try-wait')?.removeAttribute('hidden');
+    });
+  </script>
+</BaseLayout>
