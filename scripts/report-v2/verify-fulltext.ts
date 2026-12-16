@@ -308,6 +308,13 @@ async function main() {
     const sub = plan.subs.find((x) => x.heading?.line.display === typo);
     ok(sub?.slot === 'exercise2', `②' 誤字の小見出し「${typo}」も見本の exercise2 ページ (実際 ${sub?.slot ?? 'なし'})`);
   }
+  // ②'' 章名と同じ見出し「# 運動アドバイス」が章の先頭に付く書式 (2026-12-16 血液のみの受領) も運動のページへ置く
+  {
+    const plan = planElithLayout([{ key: 'exercise', section_name: '運動アドバイス', actual_chars: 1,
+      text: '# 運動アドバイス\n\n' + ['1. 運動の目的と現在地', '2. 有酸素運動', '3. 筋力を維持する運動', '4. 日常活動・疲労をためない動き', '5. 安全に続けるポイント'].map((h) => `### ${h}\n\n合成の本文です。`).join('\n\n') }] as never);
+    const top = plan.subs.find((x) => x.heading?.line.display === '運動アドバイス');
+    ok(top?.slot === 'exercise' && plan.subs.filter((x) => x.slot === 'exercise2').length === 4, `②'' 章名と同じ見出しは exercise ページ (実際 ${top?.slot ?? 'なし'})`);
+  }
 
   // ③ 退行注入: 欠け・改変・URL 落ち・未表示キー・順序の乱れは必ず FAIL
   {

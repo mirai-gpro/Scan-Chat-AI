@@ -28,6 +28,7 @@ export interface ElithPlan { subs: Sub[]; bySlot: Map<Slot, Sub[]>; firstSlot: M
  * 対応表に無い章キーは `elith_unknown_section`。
  * 見出しの照合に使う文字は受領原稿の見出しそのもの (2026-12-05 受領の書式と、合成データの旧書式)。
  * 受領原稿の誤字も見出しとして実在すれば表に足す (原文は直さない)。例: 2026-12-09 実データ「日常活動・疲労をめない動き」。
+ * 2026-12-16 血液検査のみの受領は運動の章の先頭に章名と同じ「# 運動アドバイス」を持つので、運動のページの見出しとして足した。
  */
 type SectionRule = { single: Slot } | { preamble: Slot | null; heads: [RegExp, Slot][] };
 const N = '^(?:\\d+[.\\uFF0E]\\s*)?';
@@ -44,7 +45,7 @@ export const SECTION_RULES: Record<string, SectionRule> = {
     h('食事改善の目的|食事の考え方', 'diet'), h('食材の選び方', 'food'), h('具体的なメニュー例', 'menus'),
     h('1か月の食事改善プラン|4週間の食事改善プラン', 'fourweek'), h('コンビニ・外食での選び方', 'fourweek'), h('続け方と注意点', 'fourweek')] },
   exercise: { preamble: 'exercise', heads: [
-    h('運動の目的と現在地|運動', 'exercise'), h('有酸素運動', 'exercise2'), h('筋力を維持する運動', 'exercise2'),
+    h('運動の目的と現在地|運動|運動アドバイス', 'exercise'), h('有酸素運動', 'exercise2'), h('筋力を維持する運動', 'exercise2'),
     h('日常活動・疲労をためない動き|日常活動・疲労をめない動き', 'exercise2'), h('安全に続けるポイント', 'exercise2')] },
   lifestyle: { preamble: 'alcohol', heads: [
     h('飲酒習慣|喫煙習慣|仕事中の過ごし方|通勤・移動の活かし方|余暇の充実と社会的なつながり|生活習慣', 'alcohol'), h('健康管理習慣', 'health')] },
