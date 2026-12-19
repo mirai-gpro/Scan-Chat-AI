@@ -131,6 +131,7 @@ jobs:
       # readiness の除外が外れるとデメカル到着前に Elith 納品が発火し、
       # 同じ回は `elith_deliveries` の unique で二度と再送されない。
       - run: npm run verify:blood-subset
+      - run: npm run verify:fabgate
       - run: npm run verify:url-uid-privacy
       # Admin 代理表示 (UID-less)。**ここは静かに壊れる** — 画面は正常に見えるのに
       # 中身が別人、という形で出る。identity 照合・single-use・GET で claim しない、を固定。

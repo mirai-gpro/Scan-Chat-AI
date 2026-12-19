@@ -84,6 +84,8 @@ export function fabGateRefBleed(): boolean { return cfgBool('fabgate.refbleed');
 export function fabGateRefTable(): boolean { return cfgBool('fabgate.reftable'); }
 /** G4: 隣接漏れ(体脂肪率==BMI値)。偶然一致し得るため明示on時のみ(anomalies 監査へ)。 */
 export function fabGateAdjacent(): boolean { return cfgBool('fabgate.adjacent'); }
+/** G5: 値が未実施を表す語だけの行(「キャンセル」等)をドロップ。測定値でないため。 */
+export function fabGateCancelToken(): boolean { return cfgBool('fabgate.canceltoken'); }
 /** ②正準化(標準マスタへの名寄せ/単位正準化)。読取値(numeric)は変えない・非ヒットは元名のまま。 */
 export function canonicalizeEnabled(): boolean {
   return cfgBool('scan.canonicalize');
@@ -418,6 +420,32 @@ function isRefTableRow(el: Record<string, unknown>): boolean {
   const v = typeof base === 'string' ? base.trim() : '';
   return REFTABLE_RANGE_VALUE.test(v) || /^\s*未設定\s*$/.test(v);
 }
+/*
+ * G5: 「値」の欄に結果ではなく**実施状況**が印字される様式がある。
+ *
+ * 【実測 2026-12・健康院クリニック「基本血液セット」】今回列が `ｷｬﾝｾﾙ` の行が
+ * 尿検査 14 項目・便検査 2 項目・腎臓関連 3 項目。これは測定値ではないので納品しない。
+ * **同じ PDF でも run ごとに空で返ったり `キャンセル` で返ったりする**
+ * (実測: 同一 PDF の 2 run で 3 件 ⇔ 19 件) ため、放っておくと
+ * **納品 JSON の中身が run ごとに揺れる**。決定論で畳む。
+ *
+ * 【緩めないこと】
+ *   - **完全一致のみ**。部分一致にすると `3.0未満` のような片側しきい値の実結果や、
+ *     名前に「中止」を含む項目を巻き込む。
+ *   - **数値があれば触らない**。`value_num` が取れている行は結果である。
+ *   - 語は下の一覧だけ。`キャンセル` は上記の実測。`中止` / `未実施` は同義の未実施表現で、
+ *     測定値にはなり得ない。**ここに「判定不能」「検体不良」等を憶測で足さない**
+ *     (実物を見てから足す)。
+ * `NFKC` 正規化してから見るので半角カナ (`ｷｬﾝｾﾙ`) でも当たる。
+ */
+export const NON_VALUE_TOKENS = ['キャンセル', '検査キャンセル', '中止', '検査中止', '未実施'] as const;
+const NON_VALUE_SET: ReadonlySet<string> = new Set<string>(NON_VALUE_TOKENS);
+export function isNonValueToken(m: Record<string, unknown>): boolean {
+  if (typeof m.value_num === 'number' && Number.isFinite(m.value_num)) return false; // 数値が取れていれば結果
+  const raw = typeof m.value === 'string' ? m.value : '';
+  const v = raw.normalize('NFKC').replace(/[\s\u3000]/g, '');
+  return v !== '' && NON_VALUE_SET.has(v);
+}
 // G1: 未実施ブロック文脈。尿=比重/pH に native 数値があれば実施、便潜血=native 定性結果があれば実施。
 export function computeFabCtx(list: Array<Record<string, unknown>>): { urineUnperformed: boolean; fecalUnperformed: boolean; bmiNum: number | null } {
   let urineAnchor = false, fecalNative = false, bmiNum: number | null = null;
@@ -444,7 +472,8 @@ function suppressSalvage(el: Record<string, unknown>, ctx: { urineUnperformed: b
  *  0) 定性結果の列取り違えサルベージ (便潜血系のみ)
  *  1) lean 化 (↑↓→flag・value_num 数値化)   2) 未測定(値なし)除外
  *  3) 総合判定(A/B/C)欄 除外              4) 妥当性ガードで壊れた値を除外 (anomalies)
- *  ①捏造ゲート: G1 未実施salvage抑止 / G2 基準吸い上げ / G3 参考資料行 / G4 隣接漏れ (env で個別 on)
+ *  ①捏造ゲート: G1 未実施salvage抑止 / G2 基準吸い上げ / G3 参考資料行 / G4 隣接漏れ /
+ *              G5 未実施トークン除外 (app_config `fabgate.*` で個別 on・既定は全て off)
  */
 /**
  * 確定 md から納品形の measurements を作る。
@@ -549,6 +578,7 @@ export function sanitizeMeasurementsForDelivery(list: unknown): {
   if (!Array.isArray(list)) return { kept, anomalies };
   // ①捏造ゲート: env on のときだけ発火 (off=挙動不変)。
   const gUnperf = fabGateUnperformed(), gRefBleed = fabGateRefBleed(), gRefTable = fabGateRefTable(), gAdjacent = fabGateAdjacent();
+  const gCancel = fabGateCancelToken();
   const fabCtx = (gUnperf || gAdjacent)
     ? computeFabCtx(list as Array<Record<string, unknown>>)
     : { urineUnperformed: false, fecalUnperformed: false, bmiNum: null };
@@ -565,6 +595,11 @@ export function sanitizeMeasurementsForDelivery(list: unknown): {
     if (m.value == null && m.value_num == null) continue; // 未測定(値なし)は納品しない
     // 区切り記号のみの値(「-/-」「/」等=未実施の②③血圧等)は測定値でない。定性「(-)」等は括弧付きで除外しない。
     if (m.value_num == null && typeof m.value === 'string' && /^[\s\-‐‑–—―ー－/／]+$/.test(m.value.trim())) continue;
+    // G5: 値が未実施を表す語 (キャンセル/中止/未実施) だけの行は測定値でない。黙って消さず監査へ。
+    if (gCancel && isNonValueToken(m)) {
+      anomalies.push({ name: (m.name as string | null) ?? null, value: (m.value as string | null) ?? null, value_num: null, unit: (m.unit as string | null) ?? null, reason: 'non_value_token（未実施を表す語・G5）' });
+      continue;
+    }
     if (isJudgementSummaryRow(m)) continue; // 総合判定(A/B/C)欄は測定値でない
     if (isReceiptMetaRow(m)) continue; // 受診日/受診コース/オプション 等の受付メタは測定値でない
     const bp = splitBloodPressure(m); // 血圧結合セル(111/74)→最高/最低の2行へ分割
