@@ -31,6 +31,8 @@ export interface CustomerBundle {
   customer: CustomerProfile | null;
   shipments: (KitShipment & { lab_name: string | null })[];
   subscription: (Subscription & { plan_name: string | null }) | null;
+  /** キットの届かない商品 (AI疾病予防報告書の単品) **だけ**を購入しているか。省略 = いいえ。 */
+  reportOnlyPurchase?: boolean;
 }
 
 /** customer_account → CustomerProfile 形 (表示に必要な最小項目のみ。PII は載らない)。 */
@@ -182,6 +184,19 @@ function pickShipments(
 }
 
 /**
+ * **単品だけを購入した人か。**「キットが 0 件」では判定しない — 連携前のコースの人も 0 件になる。
+ * **配送なしの注文が実際に在り**、有効な契約・キットの予定・配送のある注文がどれも無いときだけ true。
+ */
+function isReportOnly(
+  subscription: BridgeSubscription | null,
+  schedule: BridgeKitSchedule[],
+  shipments: BridgeKitShipment[],
+): boolean {
+  return !subscription && schedule.length === 0
+    && shipments.length > 0 && shipments.every((s) => s.shipping_status === 'not_required');
+}
+
+/**
  * app_bridge から顧客バンドルを取得。bridge 未構成時に呼ばれた場合は error を返す。
  */
 /** `get-bridge-bundle` の応答 (staging)。中身は app_bridge の生の行。 */
@@ -264,6 +279,7 @@ async function loadStagingBundleViaFunction(uid: string): Promise<CustomerBundle
     customer: adaptCustomer(account),
     subscription: sub ? adaptSubscription(sub, account.hp_customer_id) : null,
     shipments: pickShipments(sched, ships),
+    reportOnlyPurchase: isReportOnly(sub, sched, ships),
   };
 }
 
@@ -333,5 +349,7 @@ export async function loadBridgeBundle(
     customer: adaptCustomer(account),
     subscription: subRaw ? adaptSubscription(subRaw, account.hp_customer_id) : null,
     shipments: pickShipments(schedRaw ?? [], shipRaw ?? []),
+    // 予定表を読めなかった回は「予定が無い」と言い切れないので、コースの表示のままにする。
+    reportOnlyPurchase: !schedErr && isReportOnly(subRaw ?? null, schedRaw ?? [], shipRaw ?? []),
   };
 }
