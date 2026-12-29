@@ -32,7 +32,10 @@ import { computeWellnessAge } from './wellness-age';
 import { getServerSupabase } from './supabase';
 import { listSpecialAccounts, specialSubjectByUid } from './special-accounts';
 import { refreshConfig } from './app-config';
-import { buildDeliveryPopulation, checkFormatsReady, listEntitledSubscribers } from './elith-entitlement';
+import {
+  buildDeliveryPopulation, checkFormatsReady, listEntitledSubscribers, mergeEntitled, singlePurchaseEntitlements,
+} from './elith-entitlement';
+import { fetchSinglePurchases } from './single-purchases';
 
 export interface DeliverResult {
   uid: string;
@@ -59,6 +62,12 @@ export interface DeliverSummary {
    * uid は載せない (結果を admin のログへ流すため)。
    */
   excluded_special: number;
+  /** 単品購入の権利が残っている人数 (揃っているかは問わない)。 */
+  single_purchase_users: number;
+  /** 購入後に納品済みで、権利を使い切っている人数。 */
+  single_purchase_used: number;
+  /** 単品の購入情報・納品履歴を引けなかった理由。**0 人と混同しないため**に出す。 */
+  single_purchase_error?: string;
 }
 
 /** customer.sex 表記を 'male'|'female'|null に (elith-assemble.ts と同じ規則)。 */
@@ -397,6 +406,37 @@ async function loadDeliveredBundles(uids: string[], deliveryPrefix: string): Pro
   return set;
 }
 
+/**
+ * uid → 最後の納品日時。単品 1 回分を使い切ったかの判定に使う。
+ * **引けなければ null** — 上の `loadDeliveredBundles` と逆に倒す (分からないまま 2 回目を出さない)。
+ */
+async function loadLastDeliveredAt(uids: string[], deliveryPrefix: string): Promise<Map<string, string> | null> {
+  const out = new Map<string, string>();
+  const sb = getServerSupabase();
+  if (!sb) return null;
+  try {
+    for (let i = 0; i < uids.length; i += 100) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (sb.schema('diagnosis') as any)
+        .from('elith_deliveries')
+        .select('diagnostic_user_id, delivered_at')
+        .in('diagnostic_user_id', uids.slice(i, i + 100))
+        .eq('delivery_prefix', deliveryPrefix)
+        .eq('status', 'delivered');
+      if (error || !Array.isArray(data)) return null;
+      for (const r of data) {
+        const uid = String(r.diagnostic_user_id ?? '').toLowerCase();
+        const at = String(r.delivered_at ?? '');
+        const prev = out.get(uid);
+        if (uid && at && (!prev || Date.parse(at) > Date.parse(prev))) out.set(uid, at);
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 /** elith_deliveries に 1 件記録 (冪等: uid×bundle_date×delivery_prefix)。失敗は投げない。 */
 export async function recordDelivery(row: {
   uid: string;
@@ -442,10 +482,12 @@ export async function deliverReadySpecialAccounts(opts: {
    * 従来どおり毎回ラップし直す (手動で「作り直したい」に応えるため)。cron は true。
    */
   skipDelivered?: boolean;
+  /** 対象者と理由だけを返し、**S3 にも DB にも何も書かない** (確認用)。 */
+  dryRun?: boolean;
 }): Promise<DeliverSummary> {
   await refreshConfig(true);
   /*
-   * 母集団 = **契約者・単品 (`app_bridge.subscription` の status='active') だけ**。
+   * 母集団 = **契約者 (`app_bridge.subscription` の status='active') と、支払済みの単品購入者**。
    * **スペシャルアカウントは 1 件も入れない。**
    *
    * 【2026-10-01 変更・P1】正本 `docs/specs/special_account_management_spec_20261001.md`
@@ -465,7 +507,27 @@ export async function deliverReadySpecialAccounts(opts: {
    * 必要 format は plan_code から引き、**引けなければ納品しない (fail-closed)**。
    */
   const snap = listSpecialAccounts();
-  const subscribers = await listEntitledSubscribers();
+  const contracts = await listEntitledSubscribers();
+
+  // 単品の購入者 (契約行を持たない)。引けない回は単品だけ見送り、理由を結果に出す。
+  let singles: ReturnType<typeof singlePurchaseEntitlements> = { entitled: [], used: [] };
+  let singleError: string | null = null;
+  const purchased = await fetchSinglePurchases();
+  if (!purchased.ok) singleError = `単品の購入情報を取得できません (${purchased.reason})`;
+  else {
+    const buyers = Array.from(new Set(purchased.purchases.map((p) => p.uid).filter(Boolean)));
+    const last = opts.skipDelivered ? await loadLastDeliveredAt(buyers, opts.deliveryPrefix) : null;
+    if (opts.skipDelivered && last === null) singleError = '納品履歴を取得できないため、単品の納品を見送りました';
+    else singles = singlePurchaseEntitlements(purchased.purchases, last);
+    if (purchased.unlinked > 0) console.error(`[elith-delivery] 顧客と結び付かない単品購入 ${purchased.unlinked} 件`);
+  }
+  if (singleError) console.error('[elith-delivery]', singleError);
+  const singleInfo = {
+    single_purchase_users: singles.entitled.length,
+    single_purchase_used: singles.used.length,
+    ...(singleError ? { single_purchase_error: singleError } : {}),
+  };
+  const subscribers = mergeEntitled(contracts, singles.entitled);
   const population = buildDeliveryPopulation({
     // 除外リストに入っている uid も**外す**。緊急停止した人が自動納品だけ生き残るのは逆。
     specialUids: [
@@ -496,7 +558,13 @@ export async function deliverReadySpecialAccounts(opts: {
     });
   }
   if (ready.length === 0) {
-    return { results, put_count: 0, delivery_prefix: opts.deliveryPrefix, ready: 0, delivered: 0, wellness_delivered: 0, excluded_special: population.excludedSpecial.length };
+    return { results, put_count: 0, delivery_prefix: opts.deliveryPrefix, ready: 0, delivered: 0, wellness_delivered: 0, excluded_special: population.excludedSpecial.length, ...singleInfo };
+  }
+
+  if (opts.dryRun) {
+    // ここより下は中間 source・ウェルネス年齢・本番受取領域へ書く。
+    for (const uid of ready) results.push({ uid, status: 'skipped', reason: '確認のみ: 条件は揃っています (未納品の回があれば納品されます)' });
+    return { results, put_count: 0, delivery_prefix: opts.deliveryPrefix, ready: ready.length, delivered: 0, wellness_delivered: 0, excluded_special: population.excludedSpecial.length, ...singleInfo };
   }
 
   const resolveSubject = makeSubjectResolver();
@@ -539,7 +607,7 @@ export async function deliverReadySpecialAccounts(opts: {
   }
 
   if (repHcKeyByUid.size === 0) {
-    return { results, put_count: 0, delivery_prefix: opts.deliveryPrefix, ready: ready.length, delivered: 0, wellness_delivered: 0, excluded_special: population.excludedSpecial.length };
+    return { results, put_count: 0, delivery_prefix: opts.deliveryPrefix, ready: ready.length, delivered: 0, wellness_delivered: 0, excluded_special: population.excludedSpecial.length, ...singleInfo };
   }
 
   // ② HC を置いた後で inventory (問診 Lifestyle を拾う。HealthCheckup は assemble が全 date を出す)。
@@ -562,7 +630,7 @@ export async function deliverReadySpecialAccounts(opts: {
   }
 
   if (Object.keys(manualMapping).length === 0) {
-    return { results, put_count: 0, delivery_prefix: opts.deliveryPrefix, ready: ready.length, delivered: 0, wellness_delivered: 0, excluded_special: population.excludedSpecial.length };
+    return { results, put_count: 0, delivery_prefix: opts.deliveryPrefix, ready: ready.length, delivered: 0, wellness_delivered: 0, excluded_special: population.excludedSpecial.length, ...singleInfo };
   }
 
   const assembled = await assembleElithDeliverySet({
@@ -660,6 +728,6 @@ export async function deliverReadySpecialAccounts(opts: {
     delivered: assembled.users.length,
     // **年単位**の件数 (複数年なら 1 uid で複数)。「うちウェルネス年齢 N 件」= HealthAge を載せた年数。
     wellness_delivered: wellnessDeliveredYears,
-    excluded_special: population.excludedSpecial.length,
+    excluded_special: population.excludedSpecial.length, ...singleInfo,
   };
 }

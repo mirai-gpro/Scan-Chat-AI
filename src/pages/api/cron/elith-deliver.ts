@@ -7,12 +7,10 @@
  * 「条件が揃ったもの」を納品ラップして S3 (本番 Elith 受け取り位置=バケット直下) へ書き出す
  * (発注者指示 2026-09-24)。スケジュールは `vercel.json` の `crons` (`0 14 * * *` = 14:00 UTC = 23:00 JST)。
  *
- * 【今できる範囲】権利=契約 (plan_composition) からの自動判定は**契約テーブルが実在 0 件**のため
- * まだ機械判定できない (`docs/subscription/kit_lifecycle_and_handoff_management_spec.md §4.3.1 D`)。
- * → 現時点で自動対象にできるのは、条件を機械判定できる**単品/スペシャルアカウント**
- * (問診済 ∧ スキャン済) のみ。処理本体は admin ボタンと同じ `deliverReadySpecialAccounts`。
+ * 【対象】契約者 (`elith.plan_formats` に登録があるプラン) と、支払済みの単品
+ * 「AI疾病予防報告書（1回）」の購入者 (2026-12-29)。スペシャルアカウントは対象外
+ * (管理画面のボタンだけ)。`?dry=1` を付けると対象者と理由だけを返し、何も書かない。
  * **`skipDelivered:true`** で、既に納品済みの回は Elith へ再送しない (毎晩の重複取り込みを防ぐ)。
- * 契約テーブル埋め込み後に、この cron の対象をコースプランへ広げる。
  *
  * 【冪等】同一 (uid, bundle_date, delivery_prefix) は `elith_deliveries` で既納品と判定しスキップ。
  */
@@ -46,7 +44,7 @@ function authorized(request: Request): boolean {
   return !!token && (token === cron || token === admin);
 }
 
-export const GET: APIRoute = async ({ request }) => {
+export const GET: APIRoute = async ({ request, url }) => {
   if (!authorized(request)) return json({ ok: false, error: 'unauthorized' }, 401);
 
   const cfg = getS3Config();
@@ -58,7 +56,7 @@ export const GET: APIRoute = async ({ request }) => {
 
   const started = Date.now();
   try {
-    const summary = await deliverReadySpecialAccounts({ deliveryPrefix, sourcePrefix, skipDelivered: true });
+    const summary = await deliverReadySpecialAccounts({ deliveryPrefix, sourcePrefix, skipDelivered: true, dryRun: url.searchParams.get('dry') === '1' });
     return json({ ok: true, elapsed_ms: Date.now() - started, ...summary });
   } catch (e) {
     return json(
