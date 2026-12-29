@@ -172,7 +172,13 @@ function pickShipments(
       .sort((a, b) => (a.scheduled_date ?? '').localeCompare(b.scheduled_date ?? ''))
       .map(adaptSchedule);
   }
-  return shipments.map(adaptShipment);
+  /*
+   * **キットを発送しない商品の注文を外す** (2026-12-29・発注者指摘)。
+   * AI疾病予防報告書の単品は注文ミラーには載るが、届くキットは無い。
+   * 残すと「出荷準備」のまま永久に進まない行が出る。
+   * 判定は wellfort-site が注文に付けた値だけを見る (商品名から推測しない)。
+   */
+  return shipments.filter((s) => s.shipping_status !== 'not_required').map(adaptShipment);
 }
 
 /**
