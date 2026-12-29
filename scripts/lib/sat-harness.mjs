@@ -246,6 +246,8 @@ export async function putOriginal() { throw new Error('not in stub'); }
 const API_AUTH_STUB = `
 export const AUTH = { ok: true };
 export function isAdminAuthorized() { return AUTH.ok; }
+/** 未設定 = 単品購入の照会をしない (この検査から外へ通信しない)。 */
+export const adminApiKey = () => undefined;
 export function isLabIntakeAuthorized() { return AUTH.ok; }
 `;
 

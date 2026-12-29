@@ -290,6 +290,14 @@ prodBag({ kit_schedule: { data: [], error: null } });
     'error' in r ? { error: r.error } : r.shipments.map((x) => x.id), ['s1', 's2']);
 }
 
+// **キットを発送しない商品の注文** (AI疾病予防報告書の単品) は「出荷準備」の行にしない。
+prodBag({ kit_shipment: { data: [{ ...SHIPS[0], shipping_status: 'not_required' }, { ...SHIPS[1], shipping_status: 'preparing' }], error: null } });
+{
+  const r = await BQ.loadBridgeBundle(UID, 'production');
+  eq('⑩ 配送なしの注文だけをキットの行から外す',
+    'error' in r ? { error: r.error } : r.shipments.map((x) => x.id), ['s2']);
+}
+
 // **migration 未適用の環境**: PostgREST は表が無いと 404 / PGRST205 を返す。
 // ここで error を返すとダッシュボードが丸ごと落ちる。
 prodBag({ kit_schedule: { data: null, error: { message: 'relation "kit_schedule" does not exist', code: 'PGRST205' } } });
