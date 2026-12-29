@@ -89,6 +89,8 @@ export interface DashboardData {
    * `?debug=bridge` を付けたときだけ画面に出す。
    */
   shipmentSource: 'bridge' | 'customer' | 'demo';
+  /** AI疾病予防報告書の単品だけを購入した人か (`bridge-queries.ts` の `isReportOnly`)。 */
+  reportOnlyPurchase?: boolean;
 }
 
 /** 認証未連携の dev profile で ?u= が無い時に使うデフォルトユーザー (真鍋 慶次郎)。 */
@@ -268,6 +270,7 @@ export async function loadDashboard(
       shipments: safeBundle.shipments,
       shipmentSource,
       subscription: safeBundle.subscription,
+      reportOnlyPurchase: safeBundle.reportOnlyPurchase ?? false,
     };
   } catch (e) {
     // 想定外の例外でも 500 にせず、テストフェーズはダミー／それ以外はエラー表示

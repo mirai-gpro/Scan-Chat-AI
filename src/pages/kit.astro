@@ -235,10 +235,24 @@ function selfReportFor(
         {shipments.length === 0 && (
           <section class="card text-center">
             <AppIcon name="kit" size={32} class="mx-auto text-slate-400" />
-            <h2 class="mt-3 text-lg font-bold text-navy-800">まだ発送されたキットはありません</h2>
-            <p class="mt-2 text-base text-slate-600">
-              ご契約のプランに応じて検査キットを発送します。発送するとこちらに表示されます。
-            </p>
+            {data?.reportOnlyPurchase ? (
+              <>
+                <h2 class="mt-3 text-lg font-bold text-navy-800">検査キットの配送はありません</h2>
+                <p class="mt-2 text-base text-slate-600">
+                  ご購入の商品に検査キットの配送はありません。AI 問診とスキャンの進捗は、ダッシュボードでご確認いただけます。
+                </p>
+                <a href={`${linkPrefix}/dashboard${linkQuery}`} class="mt-3 inline-flex min-h-touch items-center gap-1.5 text-base font-semibold text-brand-700 hover:underline">
+                  ダッシュボードへ
+                </a>
+              </>
+            ) : (
+              <>
+                <h2 class="mt-3 text-lg font-bold text-navy-800">まだ発送されたキットはありません</h2>
+                <p class="mt-2 text-base text-slate-600">
+                  ご契約のプランに応じて検査キットを発送します。発送するとこちらに表示されます。
+                </p>
+              </>
+            )}
             {data?.subscription?.next_test_at && (
               <p class="mt-3 text-base text-slate-700">
                 次回検査の予定: <span class="font-semibold">{formatJpDate(data.subscription.next_test_at)}</span>

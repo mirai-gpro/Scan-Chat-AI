@@ -148,10 +148,11 @@ const unreadNotices = data ? await countUnreadImportant(data.diagnosticUserId, v
  * → コースプラン前提の枠 (キット進捗 / 検査 5 種) をそのまま出すと、
  *   **永久に埋まらない枠が 5 つ居座る**ので、単品購入の進捗に差し替える。
  *
- * **判定は `isSpecialAccount(uid)` 1 本。** 「キットが 0 件なら」で判定しない —
+ * **判定は 2 つ**: スペシャルアカウント、または **EC で報告書の単品だけを購入した人**
+ * (`reportOnlyPurchase`・2026-12-29 発注者承認)。「キットが 0 件なら」で判定しない —
  * 実顧客でも連携前は 0 件になり、コースプランの人の画面が黙って変わってしまう。
  */
-const singlePurchase = viewMode.effectiveMode === 'real' && isSpecialAccount(data?.diagnosticUserId);
+const singlePurchase = viewMode.effectiveMode === 'real' && (isSpecialAccount(data?.diagnosticUserId) || !!data?.reportOnlyPurchase);
 
 /*
  * 単品購入で出す検査種別 = **人間ドック ∪ 実際にデータがある種別** (2026-09-28)。
