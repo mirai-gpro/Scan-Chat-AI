@@ -120,6 +120,20 @@ ok('スペシャルアカウントは単品を買っていても自動納品し�
 setup(); r = await run({ dryRun: true });
 ok('dryRun は対象者を返し、S3 にも DB にも書かない', r.ready === 1 && T.s3.size === 1 && T.writes.length === 0, JSON.stringify([...T.s3.keys(), ...T.writes]));
 
+{
+  // Vercel の bot 対策 (403・Retry-After) は出し直し、鍵違いは出し直さない。
+  const flaky = (times, status, headers) => { const good = globalThis.fetch; let c = 0; globalThis.fetch = async (...a) => (++c <= times ? new Response('', { status, headers }) : good(...a)); return () => c; };
+  const H = { 'x-vercel-mitigated': 'challenge', 'retry-after': '0' };
+  setup(); let calls = flaky(2, 403, H); r = await run();
+  ok('bot 対策に 2 回当たっても、出し直して納品する', r.delivered === 1 && calls() === 3, JSON.stringify(r));
+  setup(); calls = flaky(99, 403, H); r = await run();
+  ok('当たり続ける回は 4 回で諦め、理由を出す', r.delivered === 0 && calls() === 4 && /bot/.test(r.single_purchase_error));
+  setup(); calls = flaky(99, 401, {}); r = await run();
+  ok('鍵違い (401) は出し直さない', calls() === 1);
+  setup(); calls = flaky(99, 403, H); r = await run({ dryRun: true });
+  ok('確認 (dryRun) では待たない', calls() === 1);
+}
+
 console.log('\n契約者との関係\n');
 const SUB = [{ diagnostic_user_id: A, plan_code: 'course', status: 'active' }];
 setup({ subs: SUB, cfg: { 'elith.plan_formats': 'course=HealthCheckupData|LifestyleQuestionnaireData|BloodTestData' } }); r = await run();

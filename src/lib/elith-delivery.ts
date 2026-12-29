@@ -512,7 +512,7 @@ export async function deliverReadySpecialAccounts(opts: {
   // 単品の購入者 (契約行を持たない)。引けない回は単品だけ見送り、理由を結果に出す。
   let singles: ReturnType<typeof singlePurchaseEntitlements> = { entitled: [], used: [] };
   let singleError: string | null = null;
-  const purchased = await fetchSinglePurchases();
+  const purchased = await fetchSinglePurchases({ retry: !!opts.skipDelivered && !opts.dryRun });
   if (!purchased.ok) singleError = `単品の購入情報を取得できません (${purchased.reason})`;
   else {
     const buyers = Array.from(new Set(purchased.purchases.map((p) => p.uid).filter(Boolean)));
