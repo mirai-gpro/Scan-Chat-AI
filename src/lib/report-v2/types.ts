@@ -128,6 +128,8 @@ export interface EvidenceBundle {
   selectedGeneration: string | null;
   facts: Fact[];
   elithSections: ElithSection[];
+  /** 受領 JSON の顧客向け原稿 (本文は受領どおり・trim しない)。紙面の全文掲載に使う。 */
+  elithSource?: import('./elith-fulltext').ElithSource;
   elithHealthAge: number | null;
   references: Reference[];
   trends: TrendSeries[];
@@ -230,8 +232,18 @@ export interface ReportV2Document {
   lifestyle: { factId: string; question: string; answer: string }[];
   lifestyleDate: string | null;
   references: Reference[];
+  /** Elith 受領 JSON の顧客向け原稿 (受領の順・本文は受領どおり)。紙面に全文を出す (2026-12-09 P0)。 */
+  elithText?: import('./elith-fulltext').ElithTextSection[];
+  /** 受領 JSON のうち表示していないキー (あれば全文掲載の検証で FAIL)。 */
+  elithUndisplayedKeys?: string[];
+  /** 受領 JSON の health_age (表紙のウェルネス年齢に使う)。 */
+  elithHealthAge?: number | null;
+  /** Elith 原稿から LLM が番号で選んだ文 (欄・強調・表紙のテーマ・次の行動)。原稿の指紋が一致するときだけ使う (2026-12-10) */
+  elithSelection?: import('./elith-select').ElithSelection | null;
+  /** 旧版処理で組んだ文書 (受領原稿なし・LLM 原稿だけ)。正式な V2 では立たない。 */
+  legacyLlmLayout?: boolean;
   audit: { reviewFlags: ReviewFlag[] };
-  /** 承認前は true (フッタに「試作版・医学的内容確認前」)。 */
+  /** 承認前は true。紙面には出さない (2026-12-16 Wellfort レビュー④でフッターの文言を撤去。未承認は公開しないことで担保)。 */
   draft: boolean;
   /** LLM が設計した写真・グラフ (`visuals.ts`)。無ければ紙面は従来の表示。 */
   visuals?: import('./visuals').ReportVisuals | null;

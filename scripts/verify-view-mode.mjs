@@ -383,8 +383,8 @@ console.log('\n⑦ 画面と API の結線\n');
       !/cookies\.get\(\s*['"]welltect_mode/.test(src));
   }
   // **Special 専用 UI は Real 表示のときだけ** (§4.3)。
-  ok('singlePurchase は Real 表示 ∧ スペシャル',
-    /const singlePurchase = viewMode\.effectiveMode === 'real' && isSpecialAccount\(/.test(read('src/pages/dashboard.astro')));
+  ok('singlePurchase は Real 表示 ∧ (スペシャル ∨ 単品だけの購入者)',
+    /const singlePurchase = viewMode\.effectiveMode === 'real' && \(isSpecialAccount\(/.test(read('src/pages/dashboard.astro')));
   ok('multiYear は Real 表示 ∧ スペシャル',
     /const multiYear = viewMode\.effectiveMode === 'real' && isSpecialAccount\(/.test(read('src/pages/scan.astro')));
   // **PR-A の暫定ゲートを置き換えたこと** (資格ではなくモードで見る)。

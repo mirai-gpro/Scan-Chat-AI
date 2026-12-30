@@ -95,6 +95,7 @@ jobs:
       - run: npm run verify:single-purchase
       # Elith 自動納品の権利判定 (ba15df7・clean baseline に含まれる機能) は静かに壊れるので A 層で見張る
       - run: npm run verify:elith-entitlement
+      - run: npm run verify:single-purchase-delivery
       - run: npm run verify:interview-speech
       - run: npm run verify:voice-choice
       - run: npm run verify:interview-live-transport
@@ -111,6 +112,7 @@ jobs:
       - run: npm run verify:interview-import
       - run: npm run verify:row-exclusion
       - run: npm run verify:genetic-age-graph
+      - run: npm run verify:report-v2-fulltext
       - run: npm run verify:app-user-placeholder
       # コードが書く値が DB の CHECK に載っているか (2026-09-27 の実障害の固定)。
       # source='admin_batch' が CHECK に無く insert が全件 23514 で失敗していたのに、
@@ -130,6 +132,7 @@ jobs:
       # readiness の除外が外れるとデメカル到着前に Elith 納品が発火し、
       # 同じ回は `elith_deliveries` の unique で二度と再送されない。
       - run: npm run verify:blood-subset
+      - run: npm run verify:fabgate
       - run: npm run verify:url-uid-privacy
       # Admin 代理表示 (UID-less)。**ここは静かに壊れる** — 画面は正常に見えるのに
       # 中身が別人、という形で出る。identity 照合・single-use・GET で claim しない、を固定。
@@ -364,6 +367,9 @@ jobs:
           # 推移グラフ「表示項目の設定」: **押せるのに何も起きない**を作らない
           # (発注者報告 2026-11-02「既定に戻すが反応しない」の再発防止)。
           npm run verify:trend-items
+          # 報告書 V2 のチェック欄: 押す→保存→読み直して戻る→印刷に載る (発注者指示 2026-12-09)。
+          # dev サーバは要らない (合成データの紙面を自分で配る)。
+          npm run verify:report-v2-checks
 
       - name: dev サーバのログ (失敗時のみ)
         if: failure()

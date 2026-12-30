@@ -62,9 +62,12 @@ console.log('\n① 単品購入モードの判定\n');
    * **ダミーの検査結果に「単品購入」の枠が付く**= Demo と Real が混ざる。
    * **件数も admin も混ぜない**という元の要件はそのまま下で見ている。
    */
-  ok("Real 表示中の isSpecialAccount で決めている",
-    /const singlePurchase = viewMode\.effectiveMode === 'real' && isSpecialAccount\(data\?\.diagnosticUserId\);/.test(dash),
-    '判定はこれだけ。表示中の uid と表示モードで決まる');
+  ok("Real 表示中の isSpecialAccount か、単品だけの購入者で決めている",
+    /const singlePurchase = viewMode\.effectiveMode === 'real' && \(isSpecialAccount\(data\?\.diagnosticUserId\) \|\| !!data\?\.reportOnlyPurchase\);/.test(dash),
+    '判定はこれだけ。購入者の判定の中身は verify:staging-bridge が実際に動かして見る');
+  ok('単品だけの購入者には「プランに応じて検査キットを発送します」と出さない',
+    /\{data\?\.reportOnlyPurchase \? \([\s\S]*?検査キットの配送はありません[\s\S]*?\) : \([\s\S]*?ご契約のプランに応じて/.test(code('src/pages/kit.astro')),
+    '届かないキットを待たせてしまう');
 
   /*
    * **件数を AND しない。** 「キットが 0 件なら単品購入」にすると、実顧客でも

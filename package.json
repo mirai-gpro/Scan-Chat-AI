@@ -18,6 +18,7 @@
     "verify:blood-parser": "esbuild scripts/verify-blood-parser.ts --bundle --platform=node --format=esm --log-level=error | node --input-type=module",
     "verify:report-verbatim": "node scripts/verify-report-verbatim.mjs",
     "verify:report-approval": "node scripts/verify-report-approval.mjs",
+    "verify:single-purchase-delivery": "node scripts/verify-single-purchase-delivery.mjs",
     "verify:elith-entitlement": "esbuild scripts/verify-elith-entitlement.ts --bundle --platform=node --format=esm --log-level=error \"--define:import.meta.env={}\" | node --input-type=module",
     "verify:report-model": "esbuild scripts/verify-report-model.ts --bundle --platform=node --format=esm --log-level=error \"--define:import.meta.env={}\" | node --input-type=module",
     "verify:sheet-contract": "esbuild scripts/verify-sheet-contract.ts --bundle --platform=node --format=esm --log-level=error --outfile=node_modules/.cache/verify-sheet-contract.mjs && node node_modules/.cache/verify-sheet-contract.mjs",
@@ -70,6 +71,7 @@
     "verify:measurement-status": "node scripts/verify-measurement-status.mjs",
     "verify:trend-series": "node scripts/verify-trend-series.mjs",
     "verify:blood-subset": "node scripts/verify-blood-subset.mjs",
+    "verify:fabgate": "node scripts/verify-fabgate.mjs",
     "verify:url-uid-privacy": "node scripts/verify-url-uid-privacy.mjs",
     "verify:admin-handoff": "node scripts/verify-admin-handoff.mjs",
     "verify:share-access": "node scripts/verify-share-access.mjs",
@@ -91,6 +93,8 @@
     "verify:trend-items": "node scripts/verify-trend-items.mjs",
     "report-v2:render": "esbuild scripts/report-v2/render.ts --bundle --platform=node --format=esm --log-level=error --packages=external --outfile=node_modules/.cache/report-v2-render.mjs && node node_modules/.cache/report-v2-render.mjs",
     "report-v2:synthetic": "esbuild scripts/report-v2/make-synthetic.ts --bundle --platform=node --format=esm --log-level=error --packages=external --outfile=node_modules/.cache/report-v2-synthetic.mjs && node node_modules/.cache/report-v2-synthetic.mjs",
+    "verify:report-v2-fulltext": "esbuild scripts/report-v2/verify-fulltext.ts --bundle --platform=node --format=esm --log-level=error --packages=external --outfile=node_modules/.cache/verify-report-v2-fulltext.mjs && node node_modules/.cache/verify-report-v2-fulltext.mjs",
+    "verify:report-v2-checks": "esbuild scripts/report-v2/verify-checks.ts --bundle --platform=node --format=esm --log-level=error --packages=external --outfile=node_modules/.cache/verify-report-v2-checks.mjs && node node_modules/.cache/verify-report-v2-checks.mjs",
     "verify:report-v2": "esbuild scripts/report-v2/verify.ts --bundle --platform=node --format=esm --log-level=error --packages=external --outfile=node_modules/.cache/verify-report-v2.mjs && node node_modules/.cache/verify-report-v2.mjs"
   },
   "dependencies": {

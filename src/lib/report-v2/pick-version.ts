@@ -33,3 +33,15 @@ export async function pickV2ForLatestReceipt(db: Db, uid: string, statuses: stri
   rows.sort((x, y) => String(y.completed_at ?? '').localeCompare(String(x.completed_at ?? '')));
   return { receipt: key, version: rows[0] ?? null, error: false };
 }
+
+/**
+ * 最新の受領 (superseded でない diagnosis_results の最新 1 件) の source_key。
+ * 報告書のチェック状態 (`report_v2_checks`) は受領ごとに持つので、版 (改訂・組版の作り直し) が変わっても引き継ぐ。
+ */
+export async function latestReceiptKey(db: Db, uid: string): Promise<{ key: string | null; error: boolean }> {
+  const { data, error } = await db.from('diagnosis_results')
+    .select('source_key').eq('diagnostic_user_id', uid)
+    .neq('status', 'superseded').order('received_at', { ascending: false }).limit(1).maybeSingle();
+  if (error) return { key: null, error: true };
+  return { key: data?.source_key ? String(data.source_key) : null, error: false };
+}

@@ -136,6 +136,14 @@ export function parseManuscript(raw: string, meta: TextMeta): ParseResult {
   return { ok: true, manuscript, issues };
 }
 
+/**
+ * 文章を 1 つも持たない原稿 (2026-12-09 最終仕様)。Elith 受領原稿で組む正式な V2 は LLM に顧客向け文章を書かせない。
+ * 器の形 (SHAPE) だけを満たし、文章はすべて空・根拠なし・origin は 'llm' のまま (書いた者がいない = 空文字)。
+ */
+export function emptyManuscript(meta: TextMeta): Manuscript {
+  return readNode(SHAPE, {}, '', meta, []) as Manuscript;
+}
+
 /** 原稿中の全文章をパスつきで列挙する (検証・監査・静的確認用)。 */
 export function walkTexts(m: Manuscript): { path: string; t: EvidenceText }[] {
   const out: { path: string; t: EvidenceText }[] = [];

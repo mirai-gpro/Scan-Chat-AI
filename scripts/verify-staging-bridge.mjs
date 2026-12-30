@@ -290,6 +290,37 @@ prodBag({ kit_schedule: { data: [], error: null } });
     'error' in r ? { error: r.error } : r.shipments.map((x) => x.id), ['s1', 's2']);
 }
 
+// **キットを発送しない商品の注文** (AI疾病予防報告書の単品) は「出荷準備」の行にしない。
+prodBag({ kit_shipment: { data: [{ ...SHIPS[0], shipping_status: 'not_required' }, { ...SHIPS[1], shipping_status: 'preparing' }], error: null } });
+{
+  const r = await BQ.loadBridgeBundle(UID, 'production');
+  eq('⑩ 配送なしの注文だけをキットの行から外す',
+    'error' in r ? { error: r.error } : r.shipments.map((x) => x.id), ['s2']);
+}
+
+// **単品だけの購入者**。1 つでもコースの気配があれば (または確かめられなければ) コースの画面のまま。
+{
+  const NO = [{ ...SHIPS[0], shipping_status: 'not_required' }];
+  const none = { data: null, error: null };
+  const cases = [
+    ['配送なしの注文だけ → 単品', { subscription: none, kit_shipment: { data: NO, error: null } }, true],
+    ['**注文もキットも 0 件 (連携前) は単品にしない**', { subscription: none, kit_shipment: { data: [], error: null } }, false],
+    ['有効な契約があれば単品にしない', { kit_shipment: { data: NO, error: null } }, false],
+    ['配送のある注文が混ざれば単品にしない', { subscription: none, kit_shipment: { data: [...NO, { ...SHIPS[1], shipping_status: 'preparing' }], error: null } }, false],
+    ['キットの予定があれば単品にしない', { subscription: none, kit_shipment: { data: NO, error: null }, kit_schedule: { data: SCHED, error: null } }, false],
+  ];
+  for (const [label, over, want] of cases) {
+    prodBag(over);
+    const r = await BQ.loadBridgeBundle(UID, 'production');
+    eq(`⑩ ${label}`, 'error' in r ? r.error : r.reportOnlyPurchase, want);
+  }
+  prodBag({ subscription: none, kit_shipment: { data: NO, error: null }, kit_schedule: { data: null, error: { message: 'x' } } });
+  const keep = console.error; console.error = () => {};
+  const r = await BQ.loadBridgeBundle(UID, 'production');
+  console.error = keep;
+  eq('⑩ 予定表を読めない回は単品と言い切らない', r.reportOnlyPurchase, false);
+}
+
 // **migration 未適用の環境**: PostgREST は表が無いと 404 / PGRST205 を返す。
 // ここで error を返すとダッシュボードが丸ごと落ちる。
 prodBag({ kit_schedule: { data: null, error: { message: 'relation "kit_schedule" does not exist', code: 'PGRST205' } } });

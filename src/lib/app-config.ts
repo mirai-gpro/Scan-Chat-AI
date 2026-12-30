@@ -182,6 +182,8 @@ export const CONFIG_SPECS: ConfigSpec[] = [
     description: 'レンジ値(A〜B)/未設定/男性女性基準名 をドロップ(B3基準値表)。' },
   { key: 'fabgate.adjacent', type: 'bool', group: '捏造ゲート', label: 'G4 隣接漏れ監査(体脂肪率==BMI)', default: 'off',
     description: '偶然一致し得るため明示on時のみ(anomalies 監査へ)。' },
+  { key: 'fabgate.canceltoken', type: 'bool', group: '捏造ゲート', label: 'G5 未実施トークン除外(キャンセル等)', default: 'off',
+    description: '値が「キャンセル」「中止」「未実施」だけの行をドロップ(測定値でない)。完全一致のみ・数値があれば触らない。' },
 
   // ── 受取時・外部検査ID 撮影／登録 (正本 docs/lab/kit_receipt_external_id_capture_spec.md) ──
   // **実物の形式が未確認なので env でもコード定数でもなく app_config に置く**。

@@ -140,6 +140,73 @@ export async function listEntitledSubscribers(
   }
 }
 
+/** 支払済みの単品購入 1 件 (`single-purchases.ts` が wellfort-site から引く)。 */
+export interface SinglePurchase {
+  uid: string;
+  productId: string;
+  /** 決済日時 (ISO)。 */
+  paidAt: string;
+}
+
+/**
+ * **1 回版の AI疾病予防報告書** の商品 ID と、揃うべき format。
+ * 載っていない商品 (1 年間版など) は**仕様を引けない = 納品しない** (理由は結果に出る)。
+ */
+const SINGLE_REPORT_FORMATS: ElithFormat[] = ['HealthCheckupData', 'LifestyleQuestionnaireData'];
+export const SINGLE_REPORT_PRODUCTS: ReadonlySet<string> = new Set([
+  '2a50e538-fcad-4134-8915-7983cdec05f0',
+  '4ebc9db7-a991-40ef-b0f6-fbe131f62856',
+]);
+
+/**
+ * **単品購入を納品の権利へ直す** (DB に触れない純粋関数)。
+ *
+ * 1 回の購入 = 1 回の納品。**その購入より後に納品があれば、権利は使用済み**とみなす。
+ * これが無いと、1 回買った人が別の年の結果を足すたびに納品され続ける。
+ *
+ * @param lastDeliveredAt uid → 本番受取領域への最後の納品日時。
+ *   **`null` を渡すと判定をしない** (admin の一括ボタン = 作り直しのため)。
+ */
+export function singlePurchaseEntitlements(
+  purchases: readonly SinglePurchase[],
+  lastDeliveredAt: ReadonlyMap<string, string> | null,
+): { entitled: EntitledUser[]; used: string[] } {
+  const byUid = new Map<string, SinglePurchase[]>();
+  for (const p of purchases) {
+    const uid = p.uid.trim().toLowerCase();
+    if (!uid || !Number.isFinite(Date.parse(p.paidAt))) continue;
+    byUid.set(uid, [...(byUid.get(uid) ?? []), p]);
+  }
+  const entitled: EntitledUser[] = [];
+  const used: string[] = [];
+  for (const [uid, list] of byUid) {
+    const last = Date.parse(lastDeliveredAt?.get(uid) ?? '');
+    const open = list.filter((p) => !Number.isFinite(last) || Date.parse(p.paidAt) > last);
+    if (open.length === 0) { used.push(uid); continue; }
+    const known = open.find((p) => SINGLE_REPORT_PRODUCTS.has(p.productId));
+    entitled.push({
+      uid,
+      kind: 'single',
+      planCode: (known ?? open[0]).productId,
+      requiredFormats: known ? [...SINGLE_REPORT_FORMATS] : null,
+    });
+  }
+  return { entitled, used };
+}
+
+/**
+ * 契約者と単品を 1 つの名簿にする。
+ * **必要 format が引けている契約を優先する** — 単品の条件 (問診+健診) で先に出すと、
+ * 同じ受診日が「納品済み」になり、後から揃う血液・がん等がその回で出なくなる。
+ */
+export function mergeEntitled(subscribers: EntitledUser[], singles: EntitledUser[]): EntitledUser[] {
+  const norm = (u: string) => u.trim().toLowerCase();
+  const covered = new Set(subscribers.filter((s) => s.requiredFormats?.length).map((s) => norm(s.uid)));
+  const take = singles.filter((s) => !covered.has(norm(s.uid)));
+  const bySingle = new Set(take.map((s) => norm(s.uid)));
+  return [...subscribers.filter((s) => !bySingle.has(norm(s.uid))), ...take];
+}
+
 /** 揃い状況の内訳 (1 uid ぶん)。紙面ではなく監査・cron 応答に出す。 */
 export interface ReadyCheck {
   ready: boolean;
@@ -285,8 +352,8 @@ export function decideReady(
  * **緊急停止した人が自動納品だけ生き残る**のは逆である。
  * スペシャルの納品は `/admin/special-accounts` の［Elith納品］だけが起動する (§9.1)。
  *
- * 【単品 (非スペシャル) はここに残る】EC で買った人は `app_bridge.subscription` 経由で
- * `subscribers` に入る (`listEntitledSubscribers`)。スペシャル登録簿とは別の供給元なので、
+ * 【単品 (非スペシャル) はここに残る】EC で単品を買った人は契約行を持たないので
+ * `singlePurchaseEntitlements` → `mergeEntitled` で `subscribers` に合流する (2026-12-29)。スペシャル登録簿とは別の供給元なので、
  * スペシャルを外しても単品・契約者は従来どおり自動納品される。
  */
 export interface DeliveryPopulation {

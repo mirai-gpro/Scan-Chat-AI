@@ -31,6 +31,8 @@ export interface CustomerBundle {
   customer: CustomerProfile | null;
   shipments: (KitShipment & { lab_name: string | null })[];
   subscription: (Subscription & { plan_name: string | null }) | null;
+  /** キットの届かない商品 (AI疾病予防報告書の単品) **だけ**を購入しているか。省略 = いいえ。 */
+  reportOnlyPurchase?: boolean;
 }
 
 /** customer_account → CustomerProfile 形 (表示に必要な最小項目のみ。PII は載らない)。 */
@@ -172,7 +174,26 @@ function pickShipments(
       .sort((a, b) => (a.scheduled_date ?? '').localeCompare(b.scheduled_date ?? ''))
       .map(adaptSchedule);
   }
-  return shipments.map(adaptShipment);
+  /*
+   * **キットを発送しない商品の注文を外す** (2026-12-29・発注者指摘)。
+   * AI疾病予防報告書の単品は注文ミラーには載るが、届くキットは無い。
+   * 残すと「出荷準備」のまま永久に進まない行が出る。
+   * 判定は wellfort-site が注文に付けた値だけを見る (商品名から推測しない)。
+   */
+  return shipments.filter((s) => s.shipping_status !== 'not_required').map(adaptShipment);
+}
+
+/**
+ * **単品だけを購入した人か。**「キットが 0 件」では判定しない — 連携前のコースの人も 0 件になる。
+ * **配送なしの注文が実際に在り**、有効な契約・キットの予定・配送のある注文がどれも無いときだけ true。
+ */
+function isReportOnly(
+  subscription: BridgeSubscription | null,
+  schedule: BridgeKitSchedule[],
+  shipments: BridgeKitShipment[],
+): boolean {
+  return !subscription && schedule.length === 0
+    && shipments.length > 0 && shipments.every((s) => s.shipping_status === 'not_required');
 }
 
 /**
@@ -258,6 +279,7 @@ async function loadStagingBundleViaFunction(uid: string): Promise<CustomerBundle
     customer: adaptCustomer(account),
     subscription: sub ? adaptSubscription(sub, account.hp_customer_id) : null,
     shipments: pickShipments(sched, ships),
+    reportOnlyPurchase: isReportOnly(sub, sched, ships),
   };
 }
 
@@ -327,5 +349,7 @@ export async function loadBridgeBundle(
     customer: adaptCustomer(account),
     subscription: subRaw ? adaptSubscription(subRaw, account.hp_customer_id) : null,
     shipments: pickShipments(schedRaw ?? [], shipRaw ?? []),
+    // 予定表を読めなかった回は「予定が無い」と言い切れないので、コースの表示のままにする。
+    reportOnlyPurchase: !schedErr && isReportOnly(subRaw ?? null, schedRaw ?? [], shipRaw ?? []),
   };
 }

@@ -6,6 +6,7 @@
  *   ランキングから外す (他の項目は止めない)。
  * - 時系列は「同じ種別・同じ項目名・同じ単位・日付が 2 つ以上」の系列だけ。健診と血液は混ぜない。
  */
+import { extractElithSource } from './elith-fulltext';
 import type { Inventory, LoadedFile } from './inventory';
 import type { Selection } from './selection';
 import type {
@@ -261,7 +262,7 @@ export function buildEvidenceBundle(inv: Inventory, sel: Selection, opt: BundleO
 
   return {
     uid: opt.uid, mode: opt.mode, selectedGeneration: gen,
-    facts: store.facts, elithSections, elithHealthAge, references, trends,
+    facts: store.facts, elithSections, elithSource: report ? extractElithSource(report) : undefined, elithHealthAge, references, trends,
     inventory: inv.files.map((f) => f.entry) as InventoryEntry[],
     manifest: sel.manifest, flags, synthetic: opt.synthetic,
   };

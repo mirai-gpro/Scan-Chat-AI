@@ -16,6 +16,17 @@
 > `app_config` の `elith.plan_formats` が**空**だからで、これは fail-closed の設計どおりの挙動。
 > 「実購入が入ったのに納品されない」を見たら、まず §5 の A-1 を確認すること。
 
+> **【2026-12-29 追加】単品「AI疾病予防報告書（1回）」の購入者も自動納品の対象になった。**
+> 単品は契約行を作らないので、下の「母集団 = subscription」には 1 度も入っていなかった。
+> - 供給元 = wellfort-site `GET /api/internal/report-purchases` (サーバ間・鍵は既存の
+>   `ADMIN_API_KEY` = 先方の `SCAN_CHAT_AI_API_KEY`)。本番の `app_bridge` は anon で読めるので載せない。
+> - 条件 = 問診 ∧ 健診・人間ドック。**1 回の購入で 1 回**。購入より後に納品があれば使用済み。
+>   `elith.plan_formats` の登録は要らない。コースの条件が引ける人はコース側を優先する。
+> - 「1年間」版・血液検査だけの作成は未対応 (納品せず、1年間版は理由を結果に出す)。
+> - 書かずに確かめる = `GET /api/cron/elith-deliver?dry=1`。購入情報を引けない回は `single_purchase_error` が出る。
+> - 2 年分以上の一部だけ読み戻しに失敗した回は使用済み扱いになる。結果の `error` を見て手で出し直す。
+> - 検証 = `npm run verify:single-purchase-delivery`。
+
 ---
 
 ## 1. 何が問題で、何を変えたか
