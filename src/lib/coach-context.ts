@@ -186,6 +186,7 @@ function testTypeLabel(type: string): string {
     genetics: '遺伝子検査',
     cancer_urine: 'がんリスク検査',
     ai_prediction: AI_PREDICTION_REPORT_LABEL,
+    gut_flora: '腸内フローラ検査',
   };
   return map[type] ?? type;
 }

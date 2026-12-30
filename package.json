@@ -41,6 +41,7 @@
     "verify:scan-async": "node scripts/verify-scan-async.mjs",
     "verify:elith-intake": "node scripts/verify-elith-intake.mjs",
     "verify:staging-bridge": "node scripts/verify-staging-bridge.mjs",
+    "verify:kit-progress-paused": "node scripts/verify-kit-progress-paused.mjs",
     "verify:viewer-origin": "node scripts/verify-viewer-origin.mjs",
     "verify:intake-scope": "esbuild scripts/verify-intake-scope.ts --bundle --platform=node --format=esm --log-level=error | node --input-type=module",
     "verify:demecal-flow": "node scripts/verify-demecal-flow.mjs",
