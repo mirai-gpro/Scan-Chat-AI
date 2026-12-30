@@ -1,7 +1,7 @@
 ---
 import AppIcon from '../../components/AppIcon.astro';
 import type { KitShipment } from '../../types/supabase';
-import { shipmentLabel, testTypeLabel, formatJpDate, SHIPMENT_STAGES } from '../../lib/dashboard-queries';
+import { shipmentLabel, testTypeLabel, formatJpDate, SHIPMENT_STAGES, isProgressPaused, PROGRESS_PAUSED_NOTE } from '../../lib/dashboard-queries';
 
 /**
  * **検査キットの「行」だけ**を描く。見出し・枠・プラン名は持たない。
@@ -62,6 +62,8 @@ const shortJpDate = (iso: string | null | undefined) => formatJpDate(iso).replac
       {active.map((s) => {
         const tt = testTypeLabel(s.test_type);
         const status = shipmentLabel(s);
+        // 進捗管理を止めているキット（腸内フローラ等）は、段階・申告ボタン・配送情報を出さない。
+        const paused = isProgressPaused(s.test_type);
         return (
           <article class="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl border border-slate-200 bg-white p-3 xl:flex-nowrap xl:gap-4">
             <span class="order-1 grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-mist text-navy-800">
@@ -77,7 +79,12 @@ const shortJpDate = (iso: string | null | undefined) => formatJpDate(iso).replac
               <AppIcon name={status.icon} size={14} />{status.label}
             </span>
 
-            {/* 6 段階ステッパー (詳細は /kit) */}
+            {/* 6 段階ステッパー (詳細は /kit)。進捗を止めているキットは文だけ。 */}
+            {paused ? (
+              <span class="order-4 min-w-0 basis-full text-sm text-slate-600 xl:basis-auto xl:flex-1" data-progress-paused>
+                {PROGRESS_PAUSED_NOTE}
+              </span>
+            ) : (
             <span class="order-4 flex min-w-0 basis-full flex-col gap-1.5 xl:basis-auto xl:flex-1">
               <span class="grid grid-cols-6 gap-1" role="img" aria-label={`全 6 段階のうち ${status.step} 段階目 (${status.label})`}>
                 {SHIPMENT_STAGES.map((st) => (
@@ -100,6 +107,7 @@ const shortJpDate = (iso: string | null | undefined) => formatJpDate(iso).replac
                 )}
               </span>
             </span>
+            )}
 
             {/*
               自己申告。**`actionHref` があればリンク**（押すと詳細ページへ）、
@@ -107,7 +115,7 @@ const shortJpDate = (iso: string | null | undefined) => formatJpDate(iso).replac
               リンクのときに末尾へ `next` を付けるのは、**押すと移動する**ことを
               押す前に見せるため（同じ見た目で挙動だけ違う、を避ける）。
             */}
-            {canSelfReport && !s.user_received_at && s.shipped_at && (
+            {!paused && canSelfReport && !s.user_received_at && s.shipped_at && (
               actionHref ? (
                 <a href={actionHref} class={ACTION_CLASS}>
                   <AppIcon name="kit" size={18} />受け取りました<AppIcon name="next" size={16} />
@@ -124,7 +132,7 @@ const shortJpDate = (iso: string | null | undefined) => formatJpDate(iso).replac
                 </button>
               )
             )}
-            {canSelfReport && s.user_received_at && !s.user_returned_at && (
+            {!paused && canSelfReport && s.user_received_at && !s.user_returned_at && (
               actionHref ? (
                 <a href={actionHref} class={ACTION_CLASS}>
                   <AppIcon name="send" size={18} />返送しました<AppIcon name="next" size={16} />

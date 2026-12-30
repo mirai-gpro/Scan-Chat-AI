@@ -10,6 +10,8 @@ import {
   testTypeLabel,
   formatJpDate,
   SHIPMENT_STAGES,
+  isProgressPaused,
+  PROGRESS_PAUSED_NOTE,
 } from '../lib/dashboard-queries';
 import { countUnreadImportant } from '../lib/notice-queries';
 import { refreshConfig, cfg, cfgBool } from '../lib/app-config';
@@ -273,6 +275,8 @@ function selfReportFor(
                   const tt = testTypeLabel(s.test_type);
                   const status = shipmentLabel(s);
                   const dates = stageDates(s);
+                  // 進捗管理を止めているキット（腸内フローラ等）は、段階・申告・撮影・配送情報を出さない。
+                  const paused = isProgressPaused(s.test_type);
                   return (
                     <article class="card">
                       <header class="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -302,6 +306,11 @@ function selfReportFor(
                         idLabel={PROVIDER_ID_LABEL.prevent}
                       />
 
+                      {paused ? (
+                        <p class="mt-4 rounded-xl border border-dashed border-slate-300 p-4 text-base text-slate-700" data-progress-paused>
+                          {PROGRESS_PAUSED_NOTE}
+                        </p>
+                      ) : (
                       <div class="mt-4 lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:gap-8">
                       {/* 6 段階のタイムライン。到達済み / 現在地 / 未到達 / 未取得 を形でも区別する。 */}
                       <ol class="flex flex-col gap-0">
@@ -409,6 +418,7 @@ function selfReportFor(
                         )}
                       </div>
                       </div>
+                      )}
                     </article>
                   );
                 })}

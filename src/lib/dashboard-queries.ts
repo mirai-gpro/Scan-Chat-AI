@@ -543,6 +543,10 @@ export const SHIPMENT_STAGES: ReadonlyArray<{ step: number; label: string; icon:
  *   (到達不能な段階を完了扱いにしない)。
  */
 export function shipmentLabel(s: KitShipment): ShipmentStage {
+  // 進捗管理を止めているキットは、日時が入っていても段階を作らない（下の PROGRESS_PAUSED_KIT_CODES）。
+  if (isProgressPaused(s.test_type)) {
+    return { label: '準備中', icon: 'clock', tone: 'unknown', color: 'text-status-unknown', step: 0 };
+  }
   if (s.lab_completed_at) return { label: '検査完了',     icon: 'kit-done',    tone: 'ok',      color: 'text-status-ok',      step: 6 };
   if (s.lab_received_at)  return { label: '検査会社受領', icon: 'lab',         tone: 'active',  color: 'text-status-active',  step: 5 };
   if (s.user_returned_at) return { label: '返送済',       icon: 'send',        tone: 'active',  color: 'text-status-active',  step: 4 };
@@ -550,6 +554,25 @@ export function shipmentLabel(s: KitShipment): ShipmentStage {
   if (s.shipped_at)       return { label: '発送済',       icon: 'kit-shipped', tone: 'active',  color: 'text-status-active',  step: 2 };
   return { label: '出荷準備', icon: 'clock', tone: 'unknown', color: 'text-status-unknown', step: 1 };
 }
+
+/**
+ * **進捗管理を「準備中」で止めているキット**（wellfort-site `test_kits.kit_code`）。
+ *
+ * 腸内フローラ検査（`gut_flora`・2026-12 新年間スタンダードに年 1 回）は、検査会社・
+ * 結果の受け取り方・発送時期の詳細が未決定（発注者指示 2026-12-30）。**出荷予定（タカセへの
+ * 出荷指示の元）にだけ載せ、ここでの進捗は「準備中」で止める。**
+ *   - 段階（6 段ステッパー）を描かない・自己申告ボタンを出さない・配送メタを出さない
+ *   - `shipmentLabel()` は日時列が入っていても step 0「準備中」を返す（ここ 1 か所で決める）
+ * 詳細が決まって進捗を出すときは、ここからコードを外すだけでよい。
+ */
+export const PROGRESS_PAUSED_KIT_CODES: ReadonlySet<string> = new Set(['gut_flora']);
+
+export function isProgressPaused(testType: string | null | undefined): boolean {
+  return !!testType && PROGRESS_PAUSED_KIT_CODES.has(testType);
+}
+
+/** 進捗を止めているキットに出す文（ダッシュボードと /kit で同じ文を使う）。 */
+export const PROGRESS_PAUSED_NOTE = 'この検査の進捗表示は準備中です。';
 
 /** test_type ラベル */
 export function testTypeLabel(type: string): { name: string; icon: AppIconName } {
@@ -559,6 +582,7 @@ export function testTypeLabel(type: string): { name: string; icon: AppIconName }
     genetics:       { name: '遺伝子検査',  icon: 'genetics' },
     cancer_urine:   { name: 'がんリスク',  icon: 'cancer-risk' },
     ai_prediction:  { name: AI_PREDICTION_REPORT_LABEL, icon: 'ai-prediction' },
+    gut_flora:      { name: '腸内フローラ検査', icon: 'sprout' },
   };
   return map[type] ?? { name: type, icon: 'result' };
 }
